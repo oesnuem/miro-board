@@ -173,7 +173,7 @@
 
   async function init() {
     miro.board.ui.on('icon:click', async () => {
-      await miro.board.ui.openPanel({ url: 'panel.html?v=20261204b' });
+      await miro.board.ui.openPanel({ url: 'panel.html?t=' + Date.now() });
     });
     miro.board.ui.on('items:create', (ev) => {
       const created = (ev.items || []).filter((i) => i.type === 'image' || i.type === 'text');

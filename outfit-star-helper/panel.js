@@ -40,8 +40,8 @@
   let frameRows = [];          // [{ f, name, images, grid }]
   let suggestions = {};        // id -> { kind, season }
 
-  async function describeFrame(f) {
-    const kids = await C.api.get({ id: f.childrenIds.slice(0, 500) }).catch(() => []);
+  // kidsByFrame: 프레임 id -> 그 안의 글씨·도형·사진 (보드 전체를 세 번만 조회해서 나눠 담아요)
+  function describeFrame(f, kids) {
     const images = kids.filter((k) => k.type === 'image').length;
     const tall = kids.filter((k) => k.type === 'shape' && k.height > f.height * 0.5 && k.width < f.width * 0.5).length;
     const texts = kids.filter((k) => k.type === 'text' && C.strip(k.content) && !/^&#/.test(C.strip(k.content)))
@@ -67,7 +67,7 @@
       for (const o of same) { const c = cfg.frames[o.f.id]; if (c && c.kind === 'outfit' && c.season) return { kind: 'outfit', season: c.season }; }
       const left = Math.min(...same.map((o) => o.f.x - o.f.width / 2));
       const top = r.f.y - r.f.height / 2;
-      const near = (await miro.board.get({ type: 'text' })).filter((t) => !t.parentId && t.y < top && t.y > top - 2500
+      const near = (await C.api.get({ type: 'text' })).filter((t) => !t.parentId && t.y < top && t.y > top - 2500
         && t.x > left - 1000 && t.x < left + 20000 && C.parseSeason(C.strip(t.content)));
       return { kind: 'outfit', season: near.length ? C.parseSeason(C.strip(near[0].content)).code : null };
     }
@@ -81,9 +81,13 @@
 
   async function loadFrames() {
     $('frameTable').textContent = '프레임 불러오는 중…';
-    const frames = await miro.board.get({ type: 'frame' });
-    frameRows = [];
-    for (const f of frames) frameRows.push(await describeFrame(f));
+    const frames = await C.api.get({ type: 'frame' });
+    const kidsByFrame = {};
+    for (const type of ['text', 'shape', 'image']) {
+      $('frameTable').textContent = '프레임 불러오는 중… (' + type + ')';
+      for (const it of await C.api.get({ type })) if (it.parentId) (kidsByFrame[it.parentId] = kidsByFrame[it.parentId] || []).push(it);
+    }
+    frameRows = frames.map((f) => describeFrame(f, kidsByFrame[f.id] || []));
     frameRows.sort((a, b) => (a.f.y - a.f.height / 2) - (b.f.y - b.f.height / 2) || (a.f.x - b.f.x));
     // 지정된 프레임 중 지워진 것은 설정에서도 정리
     const live = new Set(frames.map((f) => f.id));
