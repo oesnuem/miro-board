@@ -83,6 +83,21 @@
     throw new Error('요청 한도');
   }
 
+  // 원본이 인쇄 크기보다 훨씬 크면 파일이 너무 커져서, 인쇄 크기 기준 450dpi로 맞춰 줄여요. (눈으로는 원본과 차이가 없어요)
+  const PRINT_DPI = 450;
+  async function fitForPrint(dataUrl, wMm, hMm) {
+    const im = await loadImage(dataUrl);
+    const tw = Math.max(1, Math.round(wMm / 25.4 * PRINT_DPI)), th = Math.max(1, Math.round(hMm / 25.4 * PRINT_DPI));
+    if (im.naturalWidth <= tw * 1.2) return { data: dataUrl, im };
+    const cv = document.createElement('canvas');
+    cv.width = tw; cv.height = th;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, tw, th);
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(im, 0, 0, tw, th);
+    return { data: cv.toDataURL('image/jpeg', 0.92), im };
+  }
+
   async function getAll(ids) {
     const out = [];
     for (let k = 0; k < ids.length; k += 500) out.push(...(await api.get({ id: ids.slice(k, k + 500) })));
@@ -90,7 +105,7 @@
   }
 
   // 프레임 하나를 PDF 한 페이지로 그립니다.
-  async function drawFrame(doc, frame, onProgress) {
+  async function drawFrame(doc, frame, onProgress, preview) {
     const kids = (await getAll(frame.childrenIds)).filter((k) => k.x != null);
     const s = Math.min((PAGE.w - PAGE.margin * 2) / frame.width, (PAGE.h - PAGE.margin * 2) / frame.height); // mm per board unit
     const ox = (PAGE.w - frame.width * s) / 2, oy = (PAGE.h - frame.height * s) / 2;
@@ -112,22 +127,21 @@
     // 2) 사진 (원본 화질)
     const imgs = kids.filter((k) => k.type === 'image');
     let done = 0;
+    const placed = [];
     for (const im of imgs) {
+      const box = [X(im.x - im.width / 2), Y(im.y - im.height / 2), im.width * s, im.height * s];
       try {
-        const data = await originalOf(im);
-        const fmt = /^data:image\/png/i.test(data) ? 'PNG' : 'JPEG';
-        doc.addImage(data, fmt, X(im.x - im.width / 2), Y(im.y - im.height / 2), im.width * s, im.height * s, undefined, 'NONE');
-      } catch (e) {
-        try {
-          const data = await im.getDataUrl('preview');
-          doc.addImage(data, 'JPEG', X(im.x - im.width / 2), Y(im.y - im.height / 2), im.width * s, im.height * s);
-        } catch (e2) { /* 이 사진은 건너뜀 */ }
-      }
+        let raw;
+        try { raw = await originalOf(im); } catch (e) { raw = await im.getDataUrl('preview'); }
+        const fit = await fitForPrint(raw, box[2], box[3]);
+        const fmt = /^data:image\/png/i.test(fit.data) ? 'PNG' : 'JPEG';
+        doc.addImage(fit.data, fmt, box[0], box[1], box[2], box[3], undefined, 'FAST');
+        placed.push({ box, im: fit.im });
+      } catch (e) { /* 이 사진은 건너뜀 */ }
       done++;
       if (onProgress) onProgress(done, imgs.length);
     }
-
-    // 3) 글씨를 300dpi 투명 그림으로 그려서 위에 겹치기
+    let textLayer = null;
     const texts = kids.filter((k) => k.type === 'text' || k.type === 'sticky_note');
     if (texts.length) {
       const cw = Math.round(PAGE.w * MM2PX), ch = Math.round(PAGE.h * MM2PX);
@@ -160,22 +174,39 @@
         });
       }
       doc.addImage(cv.toDataURL('image/png'), 'PNG', 0, 0, PAGE.w, PAGE.h, undefined, 'FAST');
+      textLayer = cv;
     }
+    if (preview) {
+      // 확인용: 한 장을 그림으로도 만들어 돌려줘요.
+      const k = 150 / 25.4, pv = document.createElement('canvas');
+      pv.width = Math.round(PAGE.w * k); pv.height = Math.round(PAGE.h * k);
+      const g = pv.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, pv.width, pv.height);
+      g.strokeStyle = '#1a1a1a'; g.lineWidth = 1;
+      for (const sh of kids.filter((q) => q.type === 'shape')) g.strokeRect(X(sh.x - sh.width / 2) * k, Y(sh.y - sh.height / 2) * k, sh.width * s * k, sh.height * s * k);
+      for (const p of placed) g.drawImage(p.im, p.box[0] * k, p.box[1] * k, p.box[2] * k, p.box[3] * k);
+      if (textLayer) g.drawImage(textLayer, 0, 0, pv.width, pv.height);
+      return pv.toDataURL('image/jpeg', 0.85);
+    }
+    return null;
   }
 
   // 프레임들을 왼쪽 → 오른쪽 순서로 한 장씩 그려서 PDF 파일로 내려받습니다.
-  async function makePdf(frames, fileName, onProgress) {
+  async function makePdf(frames, fileName, onProgress, opts) {
     const JsPDF = await loadJsPDF();
     try { await document.fonts.load('700 40px "Noto Sans KR"'); } catch (e) { /* 기본 글꼴 사용 */ }
     const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
     frames = [...frames].sort((a, b) => (a.x - a.width / 2) - (b.x - b.width / 2) || (a.y - b.y));
+    let previewUrl = null;
     for (let i = 0; i < frames.length; i++) {
       if (i > 0) doc.addPage('a4', 'portrait');
-      await drawFrame(doc, frames[i], (d, t) => onProgress && onProgress(i + 1, frames.length, d, t));
+      const pv = await drawFrame(doc, frames[i], (d, t) => onProgress && onProgress(i + 1, frames.length, d, t), i === 0 && opts && opts.preview);
+      if (pv) previewUrl = pv;
     }
     const blob = doc.output('blob');
     const url = URL.createObjectURL(blob);
     // 내려받기를 시도하고, 막혀 있으면 새 창에서 열 수 있게 링크를 돌려줘요.
+    if (opts && opts.noDownload) return { url, size: blob.size, pages: frames.length, blob, previewUrl };
     try {
       const a = document.createElement('a');
       a.href = url; a.download = fileName; document.body.appendChild(a); a.click(); a.remove();
