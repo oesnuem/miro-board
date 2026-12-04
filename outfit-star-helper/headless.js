@@ -15,7 +15,7 @@
 (function () {
   'use strict';
   const C = window.OutfitCore;
-  window.__oshDebug = true; // 임시 진단
+  window.__oshDebug = false; // true로 바꾸면 진단 알림을 띄워요
 
   let index = null;
   let indexing = null;
@@ -50,6 +50,12 @@
     }
     return indexing;
   }
+
+  // 내 사용자 id. 앱 권한에 identity:read가 없으면 알 수 없어서, 이 화면에서 일어난 변경만 처리해요.
+  async function whoAmI() {
+    try { return await miro.board.getUserInfo(); } catch (e) { dbg('getUserInfo 불가 → 이 화면의 변경만 처리'); return { id: null }; }
+  }
+  const isMine = (it) => !me.id || it.createdBy === me.id || it.modifiedBy === me.id;
 
   async function handleSeason(cfg, season, imgs) {
     if (!season) {
@@ -109,7 +115,7 @@
     if (!batch.length) return;
     busy = true;
     try {
-      me = me || (await miro.board.getUserInfo());
+      me = me || (await whoAmI());
       const cfg = await C.getConfig();
       const fcOf = (id) => cfg.frames[id];
 
@@ -125,7 +131,7 @@
       const mine = fresh.filter((i) => {
         if (i.type !== 'image' || seen.has(i.id)) return false;
         seen.add(i.id);
-        if (i.createdBy !== me.id && i.modifiedBy !== me.id) return false;
+        if (!isMine(i)) return false;
         // 앱이 방금 옮긴 사진은 다시 처리하지 않아요.
         return !(handledAt.get(i.id) > now - 6000);
       });
@@ -180,11 +186,11 @@
     try {
       const cfg = await C.getConfig();
       if (!cfg.autoTidy) return;
-      me = me || (await miro.board.getUserInfo());
+      me = me || (await whoAmI());
       const items = await C.api.get({ id: ids });
       const byFrame = new Map();
       for (const it of items) {
-        if (it.createdBy !== me.id && it.modifiedBy !== me.id) continue;
+        if (!isMine(it)) continue;
         const fc = cfg.frames[it.parentId];
         if (!fc || (fc.kind !== 'clothes' && fc.kind !== 'acc')) continue;
         if (!byFrame.has(it.parentId)) byFrame.set(it.parentId, new Set());

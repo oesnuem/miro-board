@@ -337,10 +337,4 @@
   }
 
   init();
-  // 임시 진단: 백그라운드 기록을 패널 맨 아래에 보여 줘요.
-  setInterval(() => {
-    let box = document.getElementById('oshDebug');
-    if (!box) { box = document.createElement('pre'); box.id = 'oshDebug'; box.style.cssText = 'font-size:10px;white-space:pre-wrap;background:#f6f6f6;padding:6px;margin-top:12px'; document.body.insertBefore(box, document.body.firstChild); }
-    try { box.textContent = '[진단]\n' + JSON.parse(localStorage.getItem('osh-debug') || '[]').slice(-12).join('\n'); } catch (e) { box.textContent = '진단 읽기 실패 ' + e.message; }
-  }, 1500);
 })();
