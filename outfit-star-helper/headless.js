@@ -22,6 +22,7 @@
   let timer = null;
   let busy = false;
   let me = null;
+  const handledAt = new Map(); // 사진 id -> 앱이 마지막으로 처리한 시각
 
   function notify(msg, isError) {
     try {
@@ -48,9 +49,13 @@
     if (cfg.snapToCell) {
       for (const img of imgs) {
         try { if (await C.snapToCell(await C.api.getById(img.id), cfg)) snapped++; } catch (e) { console.error(e); }
+        handledAt.set(img.id, Date.now());
       }
     }
+    imgs.forEach((i) => handledAt.set(i.id, Date.now()));
+    if (!index && !indexing) notify('처음이라 시즌 보드 제품 목록을 만드는 중이에요. 2~3분 뒤 별표·태그가 달려요.');
     const idx = await ensureIndex(cfg);
+    imgs.forEach((i) => handledAt.set(i.id, Date.now()));
     const res = await C.audit(cfg, idx, season);
     const newIds = new Set(imgs.map((i) => i.id));
     const newOs = res.scan.images.filter((o) => newIds.has(o.item.id));
@@ -96,8 +101,22 @@
       const cfg = await C.getConfig();
       const fcOf = (id) => cfg.frames[id];
 
-      const fresh = await C.api.get({ id: batch.map((i) => i.id) });
-      const mine = fresh.filter((i) => i.type === 'image' && i.createdBy === me.id);
+      // 그룹째 붙여 넣거나 옮기면 이벤트에 그룹만 들어올 수 있어서, 그룹 안의 사진까지 꺼내 봅니다.
+      const ids = [...new Set(batch.map((i) => i.id))];
+      const fresh = [];
+      for (const it of await C.api.get({ id: ids })) {
+        if (it.type === 'group') fresh.push(...(await C.api.groupItems(it)));
+        else fresh.push(it);
+      }
+      const now = Date.now();
+      const seen = new Set();
+      const mine = fresh.filter((i) => {
+        if (i.type !== 'image' || seen.has(i.id)) return false;
+        seen.add(i.id);
+        if (i.createdBy !== me.id && i.modifiedBy !== me.id) return false;
+        // 앱이 방금 옮긴 사진은 다시 처리하지 않아요.
+        return !(handledAt.get(i.id) > now - 6000);
+      });
       if (!mine.length) return;
 
       // 출처 보드에 새 사진이 추가되면 목록을 다시 만듭니다.
@@ -175,21 +194,26 @@
     miro.board.ui.on('icon:click', async () => {
       await miro.board.ui.openPanel({ url: 'panel.html?t=' + Date.now() });
     });
+    const queueOutfit = (items) => {
+      const cand = (items || []).filter((i) => i.type === 'image' || i.type === 'group');
+      if (!cand.length) return;
+      pending.push(...cand);
+      clearTimeout(timer);
+      // 붙여넣기는 사진과 캡션이 연달아 만들어지므로 잠깐 모았다가 처리합니다.
+      timer = setTimeout(processPending, 1500);
+    };
     miro.board.ui.on('items:create', (ev) => {
       const created = (ev.items || []).filter((i) => i.type === 'image' || i.type === 'text');
       if (created.length) queueTidy(created.map((i) => i.id), 8000);
-      const imgs = (ev.items || []).filter((i) => i.type === 'image');
-      if (!imgs.length) return;
-      pending.push(...imgs);
-      clearTimeout(timer);
-      // 붙여넣기는 사진과 캡션이 연달아 만들어지므로 잠깐 모았다가 처리합니다.
-      timer = setTimeout(processPending, 1200);
+      queueOutfit(ev.items);
     });
-    // 캡션 글씨를 고치거나 제품을 옮겼을 때도 정리합니다. (미로의 실험 기능이라 없으면 건너뜀)
+    // 제품을 끌어다 착장안으로 옮겼을 때(새로 만든 게 아니라 이동)도 처리하고,
+    // 캡션 글씨를 고치거나 제품을 옮겼을 때 시즌 보드도 정리합니다. (미로의 실험 기능이라 없으면 건너뜀)
     try {
       miro.board.ui.on('experimental:items:update', (ev) => {
         const changed = (ev.items || []).filter((i) => i.type === 'text' || i.type === 'image');
         if (changed.length) queueTidy(changed.map((i) => i.id), 8000);
+        queueOutfit(ev.items);
       });
     } catch (e) { /* 지원하지 않음 */ }
     // 패널에서 설정을 바꾸면 목록을 새로 만들도록 신호를 받습니다.
