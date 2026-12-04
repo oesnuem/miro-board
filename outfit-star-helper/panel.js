@@ -81,8 +81,11 @@
     return null;
   }
 
-  const kindOptions = (cur) => '<option value="">— 지정 안 함 —</option>' + Object.entries(C.KINDS)
-    .map(([k, v]) => '<option value="' + k + '"' + (k === cur ? ' selected' : '') + '>' + esc(v.label) + '</option>').join('');
+  // 종류 고르기: 누르면 바로 아래에 종류 버튼이 펼쳐져요.
+  const kindButton = (cur) => '<button class="kbtn' + (cur ? '' : ' empty') + '" data-k>' + esc(cur ? C.KINDS[cur].label : '지정 안 함') + ' ▾</button>';
+  const kindMenu = (id, cur) => '<tr class="kmenu" data-menu-for="' + id + '"><td colspan="4">'
+    + Object.entries(C.KINDS).map(([k, v]) => '<button class="chip' + (k === cur ? ' on' : '') + '" data-pick="' + k + '">' + esc(v.label) + '</button>').join('')
+    + '<button class="chip none" data-pick="">지정 안 함</button></td></tr>';
 
   async function loadFrames() {
     $('frameTable').textContent = '프레임 불러오는 중…';
@@ -118,8 +121,8 @@
         const kind = c.kind || (sug ? sug.kind : '');
         const season = c.season || (sug ? sug.season || '' : '');
         const needs = kind && C.KINDS[kind].needsSeason;
-        html += '<tr data-id="' + r.f.id + '"><td class="fname">' + esc(name) + (sug ? ' <span class="hint">추천</span>' : '') + '</td>'
-          + '<td style="width:96px"><select data-k>' + kindOptions(kind) + '</select></td>'
+        html += '<tr data-id="' + r.f.id + '" data-kind="' + kind + '"><td class="fname">' + esc(name) + (sug ? ' <span class="hint">추천</span>' : '') + '</td>'
+          + '<td style="width:100px">' + kindButton(kind) + '</td>'
           + '<td style="width:64px">' + (needs ? '<input type="text" data-s value="' + esc(season) + '" placeholder="시즌" />' : '') + '</td>'
           + '<td style="width:28px"><a data-zoom="' + r.f.id + '">보기</a></td></tr>';
       }
@@ -134,7 +137,7 @@
 
   async function saveRow(tr) {
     const id = tr.getAttribute('data-id');
-    const kind = tr.querySelector('[data-k]').value;
+    const kind = tr.getAttribute('data-kind') || '';
     const sIn = tr.querySelector('[data-s]');
     delete suggestions[id];
     if (!kind) { delete cfg.frames[id]; }
@@ -372,17 +375,27 @@
     cfg = await C.getConfig();
     $('frameTable').addEventListener('change', (e) => {
       const tr = e.target.closest('tr[data-id]');
-      if (!tr) return;
-      if (e.target.matches('[data-k]')) {
-        // 종류를 바꾸면 시즌 칸이 필요한지 다시 그려요. 시즌이 필요한 종류는 시즌을 적은 뒤 저장돼요.
-        const k = e.target.value;
-        if (k && C.KINDS[k].needsSeason && !tr.querySelector('[data-s]')) {
-          tr.children[2].innerHTML = '<input type="text" data-s placeholder="시즌" />';
-          tr.querySelector('[data-s]').focus();
-          return saveRow(tr); // 프레임 안 큰 글씨에서 시즌을 먼저 시도
-        }
+      if (tr && e.target.matches('[data-s]')) saveRow(tr);
+    });
+    $('frameTable').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-k]');
+      if (btn) {
+        const tr = btn.closest('tr[data-id]');
+        const id = tr.getAttribute('data-id');
+        const open = $('frameTable').querySelector('tr.kmenu');
+        const wasMine = open && open.getAttribute('data-menu-for') === id;
+        if (open) open.remove();
+        if (!wasMine) tr.insertAdjacentHTML('afterend', kindMenu(id, tr.getAttribute('data-kind')));
+        return;
       }
-      saveRow(tr);
+      const pick = e.target.closest('[data-pick]');
+      if (pick) {
+        const menu = pick.closest('tr.kmenu');
+        const tr = $('frameTable').querySelector('tr[data-id="' + menu.getAttribute('data-menu-for') + '"]');
+        menu.remove();
+        tr.setAttribute('data-kind', pick.getAttribute('data-pick'));
+        saveRow(tr); // 시즌이 필요한 종류는 프레임 안 큰 글씨에서 시즌을 먼저 읽어요. 못 읽으면 시즌 칸이 비어 있게 표시돼요.
+      }
     });
     $('suggestKinds').onclick = suggestAll;
     $('reloadFrames').onclick = loadFrames;
