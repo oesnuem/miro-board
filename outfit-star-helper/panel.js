@@ -27,33 +27,50 @@
 
   async function frameLabel(f) {
     if (f.title) return f.title;
-    try {
-      const kids = await C.api.get({ id: f.childrenIds.slice(0, 400) });
-      const texts = kids.filter((k) => k.type === 'text' && C.strip(k.content) && !C.strip(k.content).startsWith('&#'))
-        .sort((a, b) => ((b.style && b.style.fontSize) || 0) - ((a.style && a.style.fontSize) || 0));
-      if (texts[0]) return C.strip(texts[0].content).slice(0, 30);
-    } catch (e) { /* 무시 */ }
+    try { const l = (await frameLabels())[f.id]; if (l) return l; } catch (e) { /* 무시 */ }
     return '제목 없는 프레임';
+  }
+
+  // 프레임 이름: 보드의 글씨를 한 번만 불러와서, 시즌 글씨(26WI 등) → 보드 이름 글씨 → 가장 큰 글씨 순으로 골라요.
+  let labelCache = null;
+  async function frameLabels() {
+    if (labelCache) return labelCache;
+    const byFrame = {};
+    for (const t of await C.api.get({ type: 'text' })) if (t.parentId) (byFrame[t.parentId] = byFrame[t.parentId] || []).push(t);
+    labelCache = {};
+    for (const [fid, ts] of Object.entries(byFrame)) {
+      const clean = (t) => C.strip(t.content).replace(/&[^;]+;/g, '').trim();
+      const list = ts.filter((t) => clean(t)).sort((a, b) => ((b.style && b.style.fontSize) || 0) - ((a.style && a.style.fontSize) || 0));
+      const pick = list.find((t) => C.parseSeason(clean(t)) && clean(t).length <= 14)
+        || list.find((t) => /캐리\s*재촬영|기본\s*티셔츠|이전\s*시즌|ACC/i.test(clean(t))) || list[0];
+      if (pick) labelCache[fid] = clean(pick).slice(0, 30);
+    }
+    return labelCache;
   }
 
   async function renderFrames() {
     const byKind = {};
     for (const [id, fc] of Object.entries(cfg.frames)) (byKind[fc.kind] = byKind[fc.kind] || []).push([id, fc]);
-    let html = '';
-    for (const kind of Object.keys(C.KINDS)) {
-      const list = (byKind[kind] || []).sort((a, b) => (C.seasonOrder(b[1].season) || 0) - (C.seasonOrder(a[1].season) || 0));
-      html += '<details><summary>' + esc(C.KINDS[kind].label) + ' <span class="count">' + list.length + '</span></summary><ul>';
-      for (const [id, fc] of list) {
-        const f = await C.api.getById(id).catch(() => null);
-        const label = f ? await frameLabel(f) : '(삭제된 프레임)';
-        const season = fc.season ? '<span class="tag">' + esc(fc.season) + '</span>' : '';
-        html += '<li><span class="name">' + season + esc(label) + '</span><a data-zoom="' + id + '">보기</a></li>';
+    // 개수는 바로 보여 주고, 프레임 이름은 불러온 뒤 채워요.
+    const draw = (labels) => {
+      let html = '';
+      for (const kind of Object.keys(C.KINDS)) {
+        const list = (byKind[kind] || []).sort((a, b) => (C.seasonOrder(b[1].season) || 0) - (C.seasonOrder(a[1].season) || 0));
+        html += '<details' + (openKinds.has(kind) ? ' open' : '') + ' data-kind="' + kind + '"><summary>' + esc(C.KINDS[kind].label) + ' <span class="count">' + list.length + '</span></summary><ul>';
+        list.forEach(([id, fc], k) => {
+          const label = labels ? (labels[id] || (kind === 'outfit' ? '착장 보드 ' + (k + 1) : '제목 없는 프레임')) : '불러오는 중…';
+          const season = fc.season ? '<span class="tag">' + esc(fc.season) + '</span>' : '';
+          html += '<li><span class="name">' + season + esc(label) + '</span><a data-zoom="' + id + '">보기</a></li>';
+        });
+        html += '</ul></details>';
       }
-      html += '</ul></details>';
-    }
-    $('frameList').innerHTML = html;
+      $('frameList').innerHTML = html;
+    };
+    draw(labelCache);
     renderSeasonSelect();
+    if (!labelCache) { try { draw(await frameLabels()); } catch (e) { /* 이름 없이 둬요 */ } }
   }
+  const openKinds = new Set();
 
   function renderSeasonSelect() {
     const seasons = C.outfitSeasons(cfg);
@@ -272,6 +289,10 @@
       .map(([k, r]) => '<button data-kind="' + k + '">' + esc(r.label) + '</button>').join('');
     $('kindButtons').onclick = (e) => { const k = e.target.getAttribute('data-kind'); if (k) assign(k); };
     $('clearKind').onclick = () => assign(null);
+    $('frameList').addEventListener('toggle', (e) => {
+      const d = e.target; const k = d.getAttribute && d.getAttribute('data-kind');
+      if (k) { if (d.open) openKinds.add(k); else openKinds.delete(k); }
+    }, true);
     $('colWidth').value = cfg.colWidth;
     $('saveCol').onclick = async () => {
       cfg.colWidth = Number($('colWidth').value) || C.DEFAULTS.colWidth;
