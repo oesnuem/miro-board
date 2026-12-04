@@ -1,0 +1,533 @@
+/*
+ * 착장안 별표 도우미 - 공통 로직
+ * headless(index.html)와 패널(panel.html)이 함께 사용합니다.
+ *
+ * 핵심 아이디어
+ *  - 사진은 "이미지 지문"(미로가 만드는 미리보기 이미지의 SHA-256)으로 구분합니다.
+ *    복사/붙여넣기한 사진은 원본과 지문이 같아서, 캡션이 없어도 출처 보드를 찾을 수 있습니다.
+ *  - 프레임마다 종류와 시즌을 지정합니다: 시즌 의류 / 시즌 ACC / 캐리재촬영 / 항상 이전시즌 / 태그 제외 / 착장안
+ *  - 판단은 항상 "그 착장안의 시즌" 기준입니다.
+ *      같은 시즌 의류·ACC → ⭐ / 이전 시즌 의류 → 이전시즌 / 이전 시즌 ACC → 표시 없음 / 캐리재촬영 → 항상 ⭐
+ *  - 착장 순서 = 착장안 프레임 왼쪽→오른쪽, 프레임 안에서는 칸(열) 왼쪽→오른쪽, 같은 칸이면 위→아래
+ */
+(function (global) {
+  'use strict';
+
+  // 프레임 종류 (패널에서 프레임마다 지정)
+  const KINDS = {
+    clothes: { label: '시즌 의류 보드',                needsSeason: true },
+    acc:     { label: '시즌 ACC (NEW) 보드',          needsSeason: true },
+    carry:   { label: '캐리재촬영 (항상 ⭐)',          needsSeason: false },
+    prev:    { label: '항상 이전시즌 (기본 티셔츠 등)', needsSeason: false },
+    exclude: { label: '태그 제외 (ACC 기존 등)',       needsSeason: false },
+    outfit:  { label: '착장안',                       needsSeason: true },
+  };
+  // 착장안 시즌을 기준으로 판단한 결과
+  const ROLES = {
+    new:     { label: '뉴',         star: true,  priority: 5 },
+    carry:   { label: '캐리재촬영', star: true,  priority: 4 },
+    prev:    { label: '이전시즌',   star: false, priority: 3 },
+    exclude: { label: '태그 제외',  star: false, priority: 2 },
+    future:  { label: '다음 시즌',  star: false, priority: 1 },
+  };
+
+  const CONFIG_KEY = 'outfitConfig';
+  const DEFAULTS = { colWidth: 635, frames: {}, notifyUnknown: true, autoTidy: true, productBox: { w: 540, h: 640 }, snapToCell: true };
+
+  const STAR_CHAR = '⭐';
+  const PREV_TAG_PLAIN = '이전시즌';
+  const PREV_TAG_HTML = '<p><strong style="background-color:rgb(255,220,74)">이전시즌</strong></p>';
+  const PREV_TAG_COLOR = '#2dc75c';
+
+  const strip = (s) => (s || '').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
+
+  // ---------- 시즌 ----------
+  // 한 해의 순서: SP → SU → RE → PF → FA → WI (WT는 WI와 같은 뜻으로 봅니다)
+  const SEASONS = ['SP', 'SU', 'RE', 'PF', 'FA', 'WI'];
+  const SEASON_RE = /(\d{2})\s*(SP|SU|RE|PF|FA|WI|WT)(?![A-Z])/i;
+  function parseSeason(str) {
+    const m = SEASON_RE.exec(String(str || '').toUpperCase());
+    if (!m) return null;
+    const s = m[2] === 'WT' ? 'WI' : m[2];
+    return { code: m[1] + s, order: Number(m[1]) * 10 + SEASONS.indexOf(s) };
+  }
+  function seasonOrder(code) { const p = parseSeason(code); return p ? p.order : null; }
+
+  // ---------- 설정 (보드에 저장, 팀원 모두 공유) ----------
+  // frames: { 프레임ID: { kind, season } }
+  function normalizeFrames(frames) {
+    const out = {};
+    for (const [id, v] of Object.entries(frames || {})) {
+      if (v && typeof v === 'object' && KINDS[v.kind]) out[id] = { kind: v.kind, season: v.season || null };
+    }
+    return out;
+  }
+  async function getConfig() {
+    let c = null;
+    try { c = await miro.board.getAppData(CONFIG_KEY); } catch (e) { /* 처음엔 비어 있음 */ }
+    c = c || {};
+    return { colWidth: Number(c.colWidth) || DEFAULTS.colWidth, frames: normalizeFrames(c.frames), notifyUnknown: c.notifyUnknown !== false,
+      autoTidy: c.autoTidy !== false,
+      productBox: c.productBox === null ? null : (c.productBox && c.productBox.w && c.productBox.h ? { w: Number(c.productBox.w), h: Number(c.productBox.h) } : DEFAULTS.productBox),
+      snapToCell: c.snapToCell !== false };
+  }
+  async function saveConfig(cfg) {
+    await miro.board.setAppData(CONFIG_KEY, { colWidth: cfg.colWidth, frames: cfg.frames, notifyUnknown: cfg.notifyUnknown !== false,
+      autoTidy: cfg.autoTidy !== false, productBox: cfg.productBox || null, snapToCell: cfg.snapToCell !== false });
+  }
+  // 착장안으로 지정된 시즌 목록 (최신 시즌이 먼저)
+  function outfitSeasons(cfg) {
+    const set = new Set(Object.values(cfg.frames).filter((f) => f.kind === 'outfit' && f.season).map((f) => f.season));
+    return [...set].sort((a, b) => seasonOrder(b) - seasonOrder(a));
+  }
+
+  // ---------- 요청량 조절 ----------
+  // 미로 Web SDK는 사용자 세션당 1분에 100,000 크레딧까지 쓸 수 있어요(일반 호출 50, 이미지 작업은 더 비쌈).
+  // 패널과 백그라운드가 같은 한도를 나눠 쓰므로 여유 있게 60,000으로 제한하고,
+  // 그래도 한도에 걸리면 20초 쉬었다가 다시 시도합니다.
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // 한도는 1분 100,000 · 1시간 1,000,000 크레딧이에요. 둘 다 여유를 두고 지킵니다.
+  const RL = { minute: 60000, hour: 800000, log: [] };
+  async function spend(cost) {
+    for (;;) {
+      const now = Date.now();
+      RL.log = RL.log.filter((e) => now - e.t < 3600000);
+      const lastMin = RL.log.filter((e) => now - e.t < 60000);
+      const usedMin = lastMin.reduce((s, e) => s + e.c, 0);
+      const usedHour = RL.log.reduce((s, e) => s + e.c, 0);
+      if (usedMin + cost <= RL.minute && usedHour + cost <= RL.hour) { RL.log.push({ t: now, c: cost }); return; }
+      const waitMin = usedMin + cost > RL.minute && lastMin.length ? 60000 - (now - lastMin[0].t) + 50 : 0;
+      const waitHour = usedHour + cost > RL.hour && RL.log.length ? 3600000 - (now - RL.log[0].t) + 50 : 0;
+      await sleep(Math.max(200, waitMin, Math.min(waitHour, 60000)));
+    }
+  }
+  async function call(cost, fn) {
+    // 분당 한도는 금방 풀리지만 시간당 한도는 오래 걸려서, 시간당 한도에 걸리면 최대 1시간까지 기다리며 다시 시도합니다.
+    for (let attempt = 0; attempt < 40; attempt++) {
+      await spend(cost);
+      try { return await fn(); } catch (e) {
+        const msg = (e && e.message) || '';
+        if (/rate limit/i.test(msg)) { await sleep(/per hour/i.test(msg) ? 120000 : 20000); continue; }
+        if (attempt >= 6) throw e;
+        // 방금 만든 요소가 아직 보드에 반영되기 전이면 프레임에 넣기가 잠깐 실패할 수 있어요.
+        if (/isn't inside a parent frame/i.test(msg) && attempt < 3) { await sleep(1500); continue; }
+        throw e;
+      }
+    }
+    throw new Error('미로 요청 한도에 계속 걸려요. 잠시 후 다시 시도해 주세요.');
+  }
+  const api = {
+    get: (q) => call(50, () => miro.board.get(q)),
+    getById: (id) => call(50, () => miro.board.getById(id)),
+    dataUrl: (img) => call(200, () => img.getDataUrl('preview')),
+    createText: (o) => call(50, () => miro.board.createText(o)),
+    groupItems: (g) => call(50, () => g.getItems()),
+    frameAdd: (f, it) => call(50, () => f.add(it)),
+    sync: (it) => call(50, () => it.sync()),
+    group: (items) => call(50, () => miro.board.group({ items })),
+    ungroup: (g) => call(50, () => g.ungroup()),
+  };
+
+  // ---------- 유틸 ----------
+  async function pmap(arr, n, fn, onProgress) {
+    const out = new Array(arr.length);
+    let i = 0, done = 0;
+    const worker = async () => {
+      while (i < arr.length) {
+        const k = i++;
+        try { out[k] = await fn(arr[k], k); } catch (e) { out[k] = null; }
+        done++;
+        if (onProgress) onProgress(done, arr.length);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(n, arr.length) }, worker));
+    return out;
+  }
+
+  async function getItems(ids) {
+    if (!ids || !ids.length) return [];
+    const out = [];
+    for (let k = 0; k < ids.length; k += 500) {
+      out.push(...(await api.get({ id: ids.slice(k, k + 500) })));
+    }
+    return out;
+  }
+
+  // ---------- 이미지 지문 ----------
+  const memFp = new Map();
+  async function fingerprint(img) {
+    const key = 'osh-fp:' + img.id;
+    if (memFp.has(key)) return memFp.get(key);
+    let v = null;
+    try { v = localStorage.getItem(key); } catch (e) { /* 저장소 사용 불가 */ }
+    if (!v) {
+      const d = await api.dataUrl(img);
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(d));
+      v = Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+      try { localStorage.setItem(key, v); } catch (e) { /* 용량 초과 등 */ }
+    }
+    memFp.set(key, v);
+    return v;
+  }
+
+  // ---------- 위치 계산 ----------
+  // 프레임 안의 요소는 좌표가 프레임 왼쪽 위 기준이라 보드 기준으로 바꿉니다.
+  // 표 칸 안에 들어간 요소는 공식 SDK가 좌표를 주지 않아 null을 돌려줍니다.
+  function makeGeo() {
+    const cache = new Map();
+    async function parent(id) {
+      if (!cache.has(id)) cache.set(id, await api.getById(id).catch(() => null));
+      return cache.get(id);
+    }
+    async function rect(item) {
+      if (item.x == null || item.y == null) return null;
+      let x = item.x, y = item.y;
+      if (item.parentId && item.relativeTo === 'parent_top_left') {
+        const p = await parent(item.parentId);
+        if (!p || p.x == null) return null;
+        x += p.x - p.width / 2;
+        y += p.y - p.height / 2;
+      }
+      const w = item.width || 0, h = item.height || 0;
+      return { x, y, w, h, l: x - w / 2, t: y - h / 2, r: x + w / 2, b: y + h / 2 };
+    }
+    return { rect, parent };
+  }
+
+  // ---------- 원본 제품명(캡션) ----------
+  // 출처 사진의 캡션 텍스트를 찾아 이름·글씨 모양·사진 대비 위치/크기 비율을 기억합니다.
+  // 사진과 캡션이 그룹이면 그룹에서, 아니면 같은 프레임에서 사진 바로 아래 텍스트를 찾습니다.
+  const capCache = new Map();
+  function isCaptionText(s) {
+    return s && s !== PREV_TAG_PLAIN && !s.startsWith('&#') && !s.includes(STAR_CHAR);
+  }
+  async function sourceCaption(sourceId) {
+    if (capCache.has(sourceId)) return capCache.get(sourceId);
+    let cached = null;
+    try { cached = JSON.parse(localStorage.getItem('osh-cap:' + sourceId) || 'null'); } catch (e) { /* 무시 */ }
+    if (cached) { capCache.set(sourceId, cached); return cached; }
+    let cap = null;
+    try {
+      const img = await api.getById(sourceId);
+      let candidates = [];
+      if (img.groupId) {
+        const g = await api.getById(img.groupId);
+        candidates = (await api.groupItems(g)).filter((i) => i.type === 'text' && isCaptionText(strip(i.content)));
+      } else if (img.parentId) {
+        const f = await api.getById(img.parentId);
+        const kids = await getItems(f.childrenIds);
+        const top = img.y - img.height / 2, bottom = img.y + img.height / 2;
+        candidates = kids.filter((t) => t.type === 'text' && isCaptionText(strip(t.content)) &&
+          Math.abs(t.x - img.x) < img.width * 0.6 && t.y > bottom - 20 && t.y < bottom + img.height * 0.5);
+        candidates.sort((a, b) => a.y - b.y);
+      }
+      const t = candidates[0];
+      if (t && img.width) {
+        const st = t.style || {};
+        cap = {
+          name: strip(t.content),
+          content: t.content,
+          style: { color: st.color, fontFamily: st.fontFamily, textAlign: st.textAlign || 'center' },
+          relFs: (st.fontSize || 14) / img.width,
+          relW: (t.width || img.width) / img.width,
+          relDy: (t.y - img.y) / img.height,
+        };
+      }
+    } catch (e) { /* 캡션 없음 */ }
+    cap = cap || { name: '' };
+    capCache.set(sourceId, cap);
+    try { localStorage.setItem('osh-cap:' + sourceId, JSON.stringify(cap)); } catch (e) { /* 무시 */ }
+    return cap;
+  }
+
+  // ---------- 프레임 시즌 자동 인식 ----------
+  // 프레임 제목이나 안의 큰 글씨("26WI", "캐리재촬영 (26WT)" 등)에서 시즌 코드를 찾습니다.
+  async function detectSeason(frame) {
+    const fromTitle = parseSeason(frame.title);
+    if (fromTitle) return fromTitle.code;
+    const kids = await getItems((frame.childrenIds || []).slice(0, 500));
+    const texts = kids.filter((k) => k.type === 'text')
+      .map((k) => ({ s: strip(k.content), fs: (k.style && k.style.fontSize) || 0 }))
+      .filter((t) => parseSeason(t.s))
+      .sort((a, b) => b.fs - a.fs);
+    return texts.length ? parseSeason(texts[0].s).code : null;
+  }
+
+  // ---------- 출처 인덱스 ----------
+  // 지문 -> { fp, sources: [{ kind, order, sourceId }] }
+  // 같은 사진이 여러 보드에 있을 수 있어서 출처를 모두 기억하고, 판단은 착장안 시즌에 맞춰 합니다.
+  async function buildIndex(cfg, onProgress) {
+    const jobs = [];
+    for (const [fid, fc] of Object.entries(cfg.frames)) {
+      if (fc.kind === 'outfit') continue;
+      if (KINDS[fc.kind].needsSeason && !fc.season) continue;
+      const f = await api.getById(fid).catch(() => null);
+      if (!f || f.type !== 'frame') continue;
+      const kids = await getItems(f.childrenIds);
+      const order = fc.season ? seasonOrder(fc.season) : null;
+      kids.filter((k) => k.type === 'image').forEach((img) => jobs.push({ img, kind: fc.kind, order }));
+    }
+    const fps = await pmap(jobs, 8, (j) => fingerprint(j.img), onProgress && ((d, t) => onProgress('출처 사진 읽는 중', d, t)));
+    const index = new Map();
+    jobs.forEach((j, k) => {
+      const fp = fps[k];
+      if (!fp) return;
+      if (!index.has(fp)) index.set(fp, { fp, sources: [] });
+      index.get(fp).sources.push({ kind: j.kind, order: j.order, sourceId: j.img.id });
+    });
+    return index;
+  }
+
+  // 착장안 시즌(seasonOrd) 기준으로 한 출처를 판단합니다.
+  function roleOfSource(src, seasonOrd) {
+    switch (src.kind) {
+      case 'clothes': return src.order === seasonOrd ? 'new' : src.order < seasonOrd ? 'prev' : 'future';
+      case 'acc':     return src.order === seasonOrd ? 'new' : src.order < seasonOrd ? 'exclude' : 'future';
+      case 'carry':   return 'carry';
+      case 'prev':    return 'prev';
+      case 'exclude': return 'exclude';
+      default:        return null;
+    }
+  }
+  // 여러 출처 중 우선순위가 가장 높은 판단을 고릅니다. (뉴 > 캐리재촬영 > 이전시즌 > 태그 제외 > 다음 시즌)
+  function classify(indexEntry, seasonOrd) {
+    let best = null;
+    for (const src of indexEntry.sources) {
+      const role = roleOfSource(src, seasonOrd);
+      if (!role) continue;
+      if (!best || ROLES[role].priority > ROLES[best.role].priority) best = { role, sourceId: src.sourceId, fp: indexEntry.fp };
+    }
+    return best;
+  }
+
+  async function nameOf(sourceId) { return (await sourceCaption(sourceId)).name || ''; }
+
+  // ---------- 착장안 스캔 ----------
+  // season을 주면 그 시즌 착장안 프레임만 봅니다.
+  async function scanOutfits(cfg, season, onProgress) {
+    const geo = makeGeo();
+    const frames = [];
+    for (const [fid, fc] of Object.entries(cfg.frames)) {
+      if (fc.kind !== 'outfit' || (season && fc.season !== season)) continue;
+      const f = await api.getById(fid).catch(() => null);
+      if (f && f.type === 'frame') frames.push(f);
+    }
+    frames.sort((a, b) => (a.x - a.width / 2) - (b.x - b.width / 2) || (a.y - b.y));
+
+    const images = [], marks = [], tags = [], texts = [];
+    let tableInOutfit = false;
+    for (let fi = 0; fi < frames.length; fi++) {
+      const f = frames[fi];
+      const left = f.x - f.width / 2;
+      const kids = await getItems(f.childrenIds);
+      for (const k of kids) {
+        if (k.type === 'table') { tableInOutfit = true; continue; }
+        if (k.type !== 'image' && k.type !== 'emoji' && k.type !== 'text') continue;
+        const r = await geo.rect(k);
+        if (!r) continue;
+        if (k.type === 'image') {
+          images.push({ item: k, r, frameIndex: fi, col: Math.floor((r.x - left) / cfg.colWidth) });
+        } else if (k.type === 'emoji') {
+          marks.push({ item: k, r });
+        } else {
+          const s = strip(k.content);
+          if (s.includes(STAR_CHAR)) marks.push({ item: k, r });
+          else if (s === PREV_TAG_PLAIN) tags.push({ item: k, r });
+          else if (s) texts.push({ item: k, r });
+        }
+      }
+    }
+    const fps = await pmap(images, 8, (o) => fingerprint(o.item), onProgress && ((d, t) => onProgress('착장안 사진 읽는 중', d, t)));
+    images.forEach((o, k) => { o.fp = fps[k]; });
+    images.sort(outfitOrder);
+    return { frames, images, marks, tags, texts, tableInOutfit };
+  }
+
+  function outfitOrder(a, b) {
+    return a.frameIndex - b.frameIndex || a.col - b.col || a.r.t - b.r.t || a.r.l - b.r.l;
+  }
+
+  // 별표: 사진 왼쪽 위 모서리 근처에 이모지나 ⭐ 텍스트가 있으면 달린 것으로 봅니다.
+  function hasStar(o, scan) {
+    const r = o.r;
+    return scan.marks.some((m) =>
+      m.r.x >= r.l - r.w * 0.35 && m.r.x <= r.l + r.w * 0.5 &&
+      m.r.y >= r.t - r.h * 0.35 && m.r.y <= r.t + r.h * 0.4);
+  }
+  // 이전시즌 태그: 사진 영역(조금 넓혀서) 안에 "이전시즌" 텍스트가 있으면 달린 것으로 봅니다.
+  function hasTag(o, scan) {
+    const r = o.r;
+    return scan.tags.some((t) =>
+      t.r.x >= r.l - 80 && t.r.x <= r.r + 80 && t.r.y >= r.t - 200 && t.r.y <= r.b + 80);
+  }
+  // 제품명: 사진 아래쪽(사진 아래 절반 ~ 사진 높이의 60% 아래)에 텍스트가 있으면 달린 것으로 봅니다.
+  function hasCaption(o, scan) {
+    const r = o.r;
+    return scan.texts.some((t) =>
+      t.r.x >= r.l - r.w * 0.2 && t.r.x <= r.r + r.w * 0.2 && t.r.y >= r.t + r.h * 0.5 && t.r.y <= r.b + r.h * 0.6);
+  }
+
+  // ---------- 검수 (시즌 하나 기준) ----------
+  async function audit(cfg, index, season, onProgress) {
+    const seasonOrd = seasonOrder(season);
+    const scan = await scanOutfits(cfg, season, onProgress);
+    const byFp = new Map();
+    const missingStar = [], duplicateStars = [], missingTag = [], unknown = [], missingCaption = [], future = [];
+    for (const o of scan.images) {
+      const ie = o.fp ? index.get(o.fp) : null;
+      const e = ie ? classify(ie, seasonOrd) : null;
+      o.entry = e;
+      if (!e) { unknown.push(o); continue; }
+      if (!hasCaption(o, scan)) missingCaption.push(o);
+      if (ROLES[e.role].star) {
+        if (!byFp.has(o.fp)) byFp.set(o.fp, []);
+        byFp.get(o.fp).push(o);
+      } else if (e.role === 'prev') {
+        if (!hasTag(o, scan)) missingTag.push(o);
+      } else if (e.role === 'future') {
+        future.push(o);
+      }
+    }
+    for (const [fp, list] of byFp) {
+      list.sort(outfitOrder);
+      const first = list[0];
+      if (!hasStar(first, scan)) missingStar.push(first);
+      const extra = list.slice(1).filter((o) => hasStar(o, scan));
+      if (extra.length) duplicateStars.push({ entry: first.entry, first, extra });
+    }
+    // 아직 착장에 안 쓰인 이번 시즌 뉴 제품 (캐리재촬영은 시즌과 무관해서 목록에서 뺍니다)
+    const unused = [];
+    for (const ie of index.values()) {
+      const e = classify(ie, seasonOrd);
+      if (e && e.role === 'new' && !byFp.has(ie.fp)) unused.push(e);
+    }
+    return { season, scan, missingStar, duplicateStars, missingTag, unknown, unused, missingCaption, future };
+  }
+
+  // ---------- 표시 달기 ----------
+  async function attachToFrame(newItem, img) {
+    if (img.parentId && img.relativeTo === 'parent_top_left') {
+      try {
+        const f = await api.getById(img.parentId);
+        if (f && f.type === 'frame') await api.frameAdd(f, newItem);
+      } catch (e) { /* 프레임 밖이면 그대로 둠 */ }
+    }
+  }
+
+  async function addStar(o) {
+    const r = o.r;
+    const size = Math.max(120, Math.min(r.w, r.h) * 0.45);
+    const t = await api.createText({
+      content: '<p>' + STAR_CHAR + '</p>',
+      x: r.l + size * 0.3,
+      y: r.t + size * 0.3,
+      width: size * 1.3,
+      style: { fontSize: Math.round(size * 0.7), textAlign: 'center' },
+    });
+    await attachToFrame(t, o.item);
+    return t;
+  }
+
+  async function addPrevTag(o) {
+    const r = o.r;
+    const fs = Math.max(36, Math.round(r.w * 0.11));
+    const t = await api.createText({
+      content: PREV_TAG_HTML,
+      x: r.x,
+      y: r.t + fs * 0.9,
+      width: fs * 4.2,
+      style: { fontSize: fs, textAlign: 'center', color: PREV_TAG_COLOR, fontFamily: 'noto_sans' },
+    });
+    await attachToFrame(t, o.item);
+    return t;
+  }
+
+  // 원본 캡션을 같은 글씨 모양으로, 사진 크기에 맞춰 사진 아래에 달고 사진과 묶습니다.
+  async function addCaption(o) {
+    if (!o.entry) return null;
+    const cap = await sourceCaption(o.entry.sourceId);
+    if (!cap || !cap.name) return null;
+    const r = o.r;
+    const style = { textAlign: cap.style.textAlign || 'center', fontSize: Math.max(8, Math.round(cap.relFs * r.w)) };
+    if (cap.style.color) style.color = cap.style.color;
+    if (cap.style.fontFamily) style.fontFamily = cap.style.fontFamily;
+    const t = await api.createText({
+      content: cap.content,
+      x: r.x,
+      y: r.y + cap.relDy * r.h,
+      // 긴 제품명이 두 줄로 꺾이지 않도록 최소 사진 너비만큼은 확보합니다.
+      width: Math.max(r.w, cap.relW * r.w),
+      style,
+    });
+    await attachToFrame(t, o.item);
+    if (!o.item.groupId) {
+      try { await api.group([o.item, t]); } catch (e) { /* 묶지 못하면 그대로 둠 */ }
+    }
+    return t;
+  }
+
+  // ---------- 착장안 칸 가운데 맞추기 ----------
+  // 흰 보드(프레임)에 깔린 격자 도형에서 칸 경계를 읽습니다.
+  //   세로로 긴 사각형 = 세로줄(가로 경계), 프레임 너비만큼 긴 사각형 = 가로줄(세로 경계)
+  // 격자가 없으면 칸 너비(colWidth)로 가로 경계만 만듭니다.
+  const gridCache = new Map();
+  async function gridOf(frame, colWidth) {
+    if (gridCache.has(frame.id)) return gridCache.get(frame.id);
+    const kids = await getItems(frame.childrenIds);
+    let shapes = kids.filter((k) => k.type === 'shape' && k.x != null);
+    for (const g of kids.filter((k) => k.type === 'group')) {
+      const items = await api.groupItems(g);
+      if (items.every((i) => i.type === 'shape')) shapes.push(...items.filter((i) => i.x != null));
+    }
+    const cols = shapes.filter((s) => s.height > frame.height * 0.5 && s.width < frame.width * 0.5)
+      .map((s) => [s.x - s.width / 2, s.x + s.width / 2]).sort((a, b) => a[0] - b[0]);
+    const rows = shapes.filter((s) => s.width > frame.width * 0.8 && s.height < frame.height * 0.5)
+      .map((s) => [s.y - s.height / 2, s.y + s.height / 2]).sort((a, b) => a[0] - b[0]);
+    const grid = { cols, rows };
+    if (!cols.length) for (let x = 0; x < frame.width; x += colWidth) grid.cols.push([x, Math.min(x + colWidth, frame.width)]);
+    gridCache.set(frame.id, grid);
+    return grid;
+  }
+
+  // 붙여 넣은 사진(그룹이면 그룹 전체 = 사진 + 캡션 + 태그)을 사진이 놓인 칸의 정가운데로 옮깁니다.
+  async function snapToCell(img, cfg) {
+    if (!img.parentId || img.relativeTo !== 'parent_top_left') return false;
+    const frame = await api.getById(img.parentId);
+    if (!frame || frame.type !== 'frame') return false;
+    const grid = await gridOf(frame, cfg.colWidth);
+    let members = [img];
+    let group = null;
+    if (img.groupId) {
+      group = await api.getById(img.groupId);
+      members = (await api.groupItems(group)).filter((m) => m.x != null);
+    }
+    const l = Math.min(...members.map((m) => m.x - (m.width || 0) / 2));
+    const r = Math.max(...members.map((m) => m.x + (m.width || 0) / 2));
+    const t = Math.min(...members.map((m) => m.y - (m.height || 0) / 2));
+    const b = Math.max(...members.map((m) => m.y + (m.height || 0) / 2));
+    // 겹쳐 깔린 도형(머리글 칸 등)이 있어도 사진이 들어 있는 가장 작은 칸을 고릅니다.
+    const smallest = (list, v) => list.filter((c) => v >= c[0] && v < c[1]).sort((a, b) => (a[1] - a[0]) - (b[1] - b[0]))[0];
+    const col = smallest(grid.cols, img.x);
+    const row = smallest(grid.rows, img.y);
+    if (!col) return false;
+    const dx = (col[0] + col[1]) / 2 - (l + r) / 2;
+    const dy = row ? (row[0] + row[1]) / 2 - (t + b) / 2 : 0;
+    if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return false;
+    // 그룹째 옮길 수 없어서 잠시 풀고, 같은 만큼 옮긴 뒤 다시 묶습니다.
+    if (group) await api.ungroup(group);
+    for (const m0 of members) {
+      const m = await api.getById(m0.id);
+      m.x += dx; m.y += dy;
+      await api.sync(m);
+    }
+    if (group && members.length > 1) await api.group(await getItems(members.map((m) => m.id)));
+    return true;
+  }
+
+  global.OutfitCore = {
+    KINDS, ROLES, DEFAULTS, STAR_CHAR, PREV_TAG_PLAIN, SEASONS,
+    strip, api, sleep, parseSeason, seasonOrder, getConfig, saveConfig, outfitSeasons, detectSeason,
+    fingerprint, buildIndex, classify, scanOutfits, audit, nameOf,
+    hasStar, hasTag, hasCaption, addStar, addPrevTag, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
+  };
+})(window);

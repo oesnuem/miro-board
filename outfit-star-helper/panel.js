@@ -1,0 +1,319 @@
+/*
+ * 착장안 별표 도우미 - 패널
+ * 보드 지정(종류 + 시즌), 설정, 시즌별 전체 검수 화면입니다.
+ */
+(function () {
+  'use strict';
+  const C = window.OutfitCore;
+  const $ = (id) => document.getElementById(id);
+  let cfg = null;
+  let lastIndex = null;
+  let lastResult = null;
+
+  function broadcastChanged() {
+    try { new BroadcastChannel('outfit-star-helper').postMessage('config-changed'); } catch (e) { /* 무시 */ }
+    lastIndex = null;
+  }
+  function status(msg) { $('status').textContent = msg || ''; }
+  function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+  async function zoomTo(id) {
+    try {
+      const it = await miro.board.getById(id);
+      await miro.board.viewport.zoomTo(it);
+      await miro.board.select({ id });
+    } catch (e) { miro.board.notifications.showError('항목을 찾지 못했어요.'); }
+  }
+
+  async function frameLabel(f) {
+    if (f.title) return f.title;
+    try {
+      const kids = await C.api.get({ id: f.childrenIds.slice(0, 400) });
+      const texts = kids.filter((k) => k.type === 'text' && C.strip(k.content) && !C.strip(k.content).startsWith('&#'))
+        .sort((a, b) => ((b.style && b.style.fontSize) || 0) - ((a.style && a.style.fontSize) || 0));
+      if (texts[0]) return C.strip(texts[0].content).slice(0, 30);
+    } catch (e) { /* 무시 */ }
+    return '제목 없는 프레임';
+  }
+
+  async function renderFrames() {
+    const byKind = {};
+    for (const [id, fc] of Object.entries(cfg.frames)) (byKind[fc.kind] = byKind[fc.kind] || []).push([id, fc]);
+    let html = '';
+    for (const kind of Object.keys(C.KINDS)) {
+      const list = (byKind[kind] || []).sort((a, b) => (C.seasonOrder(b[1].season) || 0) - (C.seasonOrder(a[1].season) || 0));
+      html += '<details><summary>' + esc(C.KINDS[kind].label) + ' <span class="count">' + list.length + '</span></summary><ul>';
+      for (const [id, fc] of list) {
+        const f = await C.api.getById(id).catch(() => null);
+        const label = f ? await frameLabel(f) : '(삭제된 프레임)';
+        const season = fc.season ? '<span class="tag">' + esc(fc.season) + '</span>' : '';
+        html += '<li><span class="name">' + season + esc(label) + '</span><a data-zoom="' + id + '">보기</a></li>';
+      }
+      html += '</ul></details>';
+    }
+    $('frameList').innerHTML = html;
+    renderSeasonSelect();
+  }
+
+  function renderSeasonSelect() {
+    const seasons = C.outfitSeasons(cfg);
+    const cur = $('auditSeason').value;
+    $('auditSeason').innerHTML = seasons.map((s) => '<option' + (s === cur ? ' selected' : '') + '>' + esc(s) + '</option>').join('');
+  }
+
+  async function assign(kind) {
+    const sel = (await miro.board.getSelection()).filter((i) => i.type === 'frame');
+    if (!sel.length) { miro.board.notifications.showError('보드에서 프레임을 먼저 선택해 주세요.'); return; }
+    const typed = $('season').value.trim();
+    const typedSeason = typed ? C.parseSeason(typed) : null;
+    if (typed && !typedSeason) { miro.board.notifications.showError('시즌은 26WI, 27SP처럼 입력해 주세요.'); return; }
+    let ok = 0;
+    const failed = [];
+    for (const f of sel) {
+      if (!kind) { delete cfg.frames[f.id]; ok++; continue; }
+      let season = null;
+      if (C.KINDS[kind].needsSeason) {
+        season = typedSeason ? typedSeason.code : await C.detectSeason(f);
+        if (!season) { failed.push(f); continue; }
+      }
+      cfg.frames[f.id] = { kind, season };
+      ok++;
+    }
+    await C.saveConfig(cfg);
+    broadcastChanged();
+    if (ok) miro.board.notifications.showInfo(ok + '개 프레임을 ' + (kind ? C.KINDS[kind].label : '지정 해제') + '로 저장했어요.');
+    if (failed.length) miro.board.notifications.showError(failed.length + '개 프레임은 시즌을 못 읽었어요. 시즌 칸에 입력하고 다시 눌러 주세요.');
+    await renderFrames();
+  }
+
+  function itemRow(label, id, extra) {
+    return '<li><span class="name">' + (extra || '') + esc(label) + '</span><a data-zoom="' + id + '">보기</a></li>';
+  }
+
+  async function renderResults(res) {
+    status('제품명 불러오는 중…');
+    const names = new Map();
+    const need = new Set();
+    res.missingStar.forEach((o) => need.add(o.entry.sourceId));
+    res.duplicateStars.forEach((d) => need.add(d.entry.sourceId));
+    res.missingTag.forEach((o) => need.add(o.entry.sourceId));
+    res.missingCaption.forEach((o) => need.add(o.entry.sourceId));
+    res.unused.forEach((e) => need.add(e.sourceId));
+    res.future.forEach((o) => need.add(o.entry.sourceId));
+    for (const id of need) names.set(id, (await C.nameOf(id)) || '이름 없는 제품');
+    const nm = (sourceId) => names.get(sourceId) || '이름 없는 제품';
+    const roleTag = (o) => o.entry ? '<span class="tag">' + esc(C.ROLES[o.entry.role].label) + '</span>' : '';
+
+    let html = '';
+    if (res.scan.tableInOutfit) html += '<p class="muted">⚠ 착장안 프레임 안에 표가 있어요. 표 칸에 들어간 사진은 검수할 수 없어요.</p>';
+    html += '<p class="muted">' + esc(res.season) + ' 착장안 사진 ' + res.scan.images.length + '장을 확인했어요.</p>';
+
+    html += '<h2>별표 누락 <span class="count">' + res.missingStar.length + '</span></h2>';
+    if (res.missingStar.length) html += '<div class="row"><button id="fixStars">누락 별표 모두 달기</button></div>';
+    html += '<ul>' + res.missingStar.map((o) => itemRow(nm(o.entry.sourceId), o.item.id, roleTag(o))).join('') + '</ul>';
+
+    html += '<h2>중복 별표 <span class="count">' + res.duplicateStars.length + '</span></h2>';
+    html += '<div class="muted">첫 착장이 아닌 곳에도 별표가 달린 제품이에요. 직접 확인 후 지워 주세요.</div><ul>';
+    for (const d of res.duplicateStars) {
+      html += itemRow(nm(d.entry.sourceId) + ' — 첫 착장', d.first.item.id);
+      d.extra.forEach((o, k) => { html += itemRow('　└ 중복 ' + (k + 1), o.item.id); });
+    }
+    html += '</ul>';
+
+    html += '<h2>이전시즌 태그 누락 <span class="count">' + res.missingTag.length + '</span></h2>';
+    if (res.missingTag.length) html += '<div class="row"><button id="fixTags">누락 태그 모두 달기</button></div>';
+    html += '<ul>' + res.missingTag.map((o) => itemRow(nm(o.entry.sourceId), o.item.id)).join('') + '</ul>';
+
+    html += '<h2>제품명 누락 <span class="count">' + res.missingCaption.length + '</span></h2>';
+    if (res.missingCaption.length) html += '<div class="row"><button id="fixCaps">누락 제품명 모두 달기</button></div>';
+    html += '<ul>' + res.missingCaption.map((o) => itemRow(nm(o.entry.sourceId), o.item.id, roleTag(o))).join('') + '</ul>';
+
+    html += '<h2>아직 착장에 안 쓰인 ' + esc(res.season) + ' 뉴 제품 <span class="count">' + res.unused.length + '</span></h2><ul>';
+    html += res.unused.map((e) => itemRow(nm(e.sourceId), e.sourceId)).join('');
+    html += '</ul>';
+
+    if (res.future.length) {
+      html += '<h2>나중 시즌 제품 <span class="count">' + res.future.length + '</span></h2>';
+      html += '<div class="muted">' + esc(res.season) + '보다 나중 시즌 보드의 제품이에요. 착장안 시즌 지정이 맞는지 확인해 주세요.</div><ul>';
+      html += res.future.map((o) => itemRow(nm(o.entry.sourceId), o.item.id)).join('') + '</ul>';
+    }
+
+    html += '<details><summary><b>출처를 못 찾은 사진 <span class="count">' + res.unknown.length + '</span></b></summary>';
+    html += '<div class="muted">어느 보드에도 없는 사진이에요. 착장 이미지(모델 사진)가 아니라면 출처 보드 지정이 빠졌는지 확인해 주세요.</div><ul>';
+    html += res.unknown.map((o, k) => itemRow('사진 ' + (k + 1), o.item.id)).join('');
+    html += '</ul></details>';
+
+    $('results').innerHTML = html;
+    if ($('fixStars')) $('fixStars').onclick = () => fix('missingStar', C.addStar, '별표');
+    if ($('fixTags')) $('fixTags').onclick = () => fix('missingTag', C.addPrevTag, '이전시즌 태그');
+    if ($('fixCaps')) $('fixCaps').onclick = () => fix('missingCaption', C.addCaption, '제품명');
+    status('검수 완료');
+  }
+
+  const progress = (label, d, t) => status(label + ' ' + d + ' / ' + t);
+
+  async function runAudit() {
+    $('runAudit').disabled = true;
+    try {
+      cfg = await C.getConfig();
+      const season = $('auditSeason').value;
+      if (!season) { status('착장안 프레임을 먼저 지정해 주세요.'); return; }
+      if (!lastIndex) lastIndex = await C.buildIndex(cfg, progress);
+      lastResult = await C.audit(cfg, lastIndex, season, progress);
+      await renderResults(lastResult);
+    } catch (e) {
+      console.error(e);
+      status('오류: ' + (e && e.message ? e.message : e));
+    } finally {
+      $('runAudit').disabled = false;
+    }
+  }
+
+  async function fix(listName, fn, label) {
+    if (!lastResult) return;
+    const list = lastResult[listName];
+    let n = 0, k = 0;
+    for (const o of list) {
+      k++;
+      if (await fn(o)) n++;
+      status(label + ' 다는 중 ' + k + ' / ' + list.length);
+    }
+    miro.board.notifications.showInfo(label + ' ' + n + '개를 달았어요.');
+    await runAudit();
+  }
+
+  // ---------- 시즌 보드 정리 ----------
+  const T = window.OutfitTidy;
+  function tidyStatus(m) { $('tidyStatus').textContent = m || ''; }
+  function tidyOpts() {
+    return { box: $('useBox').checked ? currentBox() : null };
+  }
+  function currentBox() {
+    return { w: Number($('boxW').value) || T.DEFAULT_BOX.w, h: Number($('boxH').value) || T.DEFAULT_BOX.h };
+  }
+  async function selectedFrames() {
+    const sel = (await miro.board.getSelection()).filter((i) => i.type === 'frame');
+    if (!sel.length) miro.board.notifications.showError('보드에서 시즌 보드(프레임)를 먼저 선택해 주세요.');
+    return sel;
+  }
+  function capName(p) { return p.caption ? C.strip(p.caption.content) : '(캡션 없는 사진)'; }
+
+  async function runInspect(frames) {
+    const opts = tidyOpts();
+    let html = '';
+    for (const f of frames) {
+      tidyStatus('검사 중: ' + (await frameLabel(f)));
+      const r = await T.inspect(f, opts);
+      const med = T.median(r.prods.map((p) => p.img.height));
+      html += '<h2>' + esc(await frameLabel(f)) + ' <span class="muted">제품 ' + r.total + '개 · 사진 높이 중간값 ' + Math.round(med) + '</span></h2>';
+      html += '<details><summary>캡션 형식 다름 <span class="count">' + r.captionFmt.length + '</span></summary><ul>' +
+        r.captionFmt.map((c) => itemRow(capName(c.p) + ' (' + c.issues.join(', ') + ')', c.p.img.id)).join('') + '</ul></details>';
+      html += '<details><summary>그룹 문제 <span class="count">' + r.grouping.length + '</span></summary><ul>' +
+        r.grouping.map((g) => itemRow(capName(g.p) + ' (' + g.issue + ')', g.p.img.id)).join('') + '</ul></details>';
+      html += '<details><summary>캡션 없는 사진 <span class="count">' + r.noCaption.length + '</span></summary><ul>' +
+        r.noCaption.map((p, k) => itemRow('사진 ' + (k + 1), p.img.id)).join('') + '</ul></details>';
+      html += '<details><summary>🟢 위치 (오른쪽 위로 옮길 것) <span class="count">' + r.green.length + '</span></summary><ul>' +
+        r.green.map((p) => itemRow(capName(p), p.img.id)).join('') + '</ul></details>';
+      if (opts.box) html += '<details><summary>틀 크기와 다른 사진 <span class="count">' + r.size.length + '</span></summary><ul>' +
+        r.size.map((p) => itemRow(capName(p) + ' (' + Math.round(p.img.height) + ')', p.img.id)).join('') + '</ul></details>';
+    }
+    $('tidyResults').innerHTML = html;
+    tidyStatus('검사 완료');
+  }
+
+  async function runTidy(frames) {
+    const opts = tidyOpts();
+    let html = '';
+    for (const f of frames) {
+      const label = await frameLabel(f);
+      const r = await T.tidy(f, opts, (d, t) => tidyStatus('정리 중: ' + label + ' ' + d + ' / ' + t));
+      html += '<h2>' + esc(label) + '</h2><p class="muted">제품 ' + r.total + '개 중 ' + r.changed + '개를 정리했어요.' +
+        (r.box ? ' (사진 틀 ' + r.box.w + ' × ' + r.box.h + ')' : '') + '</p>';
+      if (r.sizeSkipped.length) html += '<details><summary>옆 사진과 겹쳐서 크기를 그대로 둔 사진 <span class="count">' + r.sizeSkipped.length + '</span></summary><ul>' +
+        r.sizeSkipped.map((p) => itemRow(capName(p) + ' (' + Math.round(p.img.height) + ')', p.img.id)).join('') + '</ul></details>';
+      if (r.skipped.length) html += '<details open><summary>정리하지 못한 제품 <span class="count">' + r.skipped.length + '</span></summary><ul>' +
+        r.skipped.map((s) => itemRow(capName(s.p) + ' — ' + s.why, s.p.img.id)).join('') + '</ul></details>';
+      if (r.noCaption.length) html += '<details><summary>캡션 없는 사진 <span class="count">' + r.noCaption.length + '</span></summary><ul>' +
+        r.noCaption.map((p, k) => itemRow('사진 ' + (k + 1), p.img.id)).join('') + '</ul></details>';
+    }
+    $('tidyResults').innerHTML = html;
+    tidyStatus('정리 완료');
+    broadcastChanged();
+  }
+
+  async function runNormalize(frames) {
+    const box = currentBox();
+    let html = '';
+    const grown = [];
+    for (const f of frames) {
+      const label = await frameLabel(f);
+      const r = await T.normalizeFrame(f, box, (step, d, t) => tidyStatus(label + ' · ' + step + ' ' + d + ' / ' + t));
+      if (r.scale > 1.004) grown.push(f.id);
+      html += '<h2>' + esc(label) + '</h2><p class="muted">배치 ' + Math.round(r.scale * 100) + '%로 조정 · 제품 ' +
+        (r.tidy ? r.tidy.changed : 0) + '개 정리</p>';
+      if (r.tidy && r.tidy.sizeSkipped.length) html += '<details><summary>옆 사진과 겹쳐서 크기를 그대로 둔 사진 <span class="count">' + r.tidy.sizeSkipped.length + '</span></summary><ul>' +
+        r.tidy.sizeSkipped.map((p) => itemRow(capName(p), p.img.id)).join('') + '</ul></details>';
+      if (r.tidy && r.tidy.skipped.length) html += '<details open><summary>정리하지 못한 제품 <span class="count">' + r.tidy.skipped.length + '</span></summary><ul>' +
+        r.tidy.skipped.map((s) => itemRow(capName(s.p) + ' — ' + s.why, s.p.img.id)).join('') + '</ul></details>';
+    }
+    if (grown.length) {
+      tidyStatus('겹친 보드 밀어내는 중…');
+      const shifted = await T.resolveFrameOverlaps(grown, 300);
+      if (shifted.size) html += '<p class="muted">겹치지 않게 다른 보드 ' + shifted.size + '개를 옮겼어요.</p>';
+    }
+    $('tidyResults').innerHTML = html;
+    tidyStatus('규격 맞추기 완료');
+    broadcastChanged();
+  }
+
+  async function init() {
+    cfg = await C.getConfig();
+    $('kindButtons').innerHTML = Object.entries(C.KINDS)
+      .map(([k, r]) => '<button data-kind="' + k + '">' + esc(r.label) + '</button>').join('');
+    $('kindButtons').onclick = (e) => { const k = e.target.getAttribute('data-kind'); if (k) assign(k); };
+    $('clearKind').onclick = () => assign(null);
+    $('colWidth').value = cfg.colWidth;
+    $('saveCol').onclick = async () => {
+      cfg.colWidth = Number($('colWidth').value) || C.DEFAULTS.colWidth;
+      await C.saveConfig(cfg);
+      broadcastChanged();
+      miro.board.notifications.showInfo('칸 너비를 ' + cfg.colWidth + '로 저장했어요.');
+    };
+    $('snapToCell').checked = cfg.snapToCell;
+    $('snapToCell').onchange = async () => { cfg.snapToCell = $('snapToCell').checked; await C.saveConfig(cfg); broadcastChanged(); };
+    $('notifyUnknown').checked = cfg.notifyUnknown;
+    $('notifyUnknown').onchange = async () => {
+      cfg.notifyUnknown = $('notifyUnknown').checked;
+      await C.saveConfig(cfg);
+      broadcastChanged();
+    };
+    $('runAudit').onclick = runAudit;
+    $('autoTidy').checked = cfg.autoTidy;
+    $('autoTidy').onchange = async () => { cfg.autoTidy = $('autoTidy').checked; await C.saveConfig(cfg); broadcastChanged(); };
+    const box0 = cfg.productBox || T.DEFAULT_BOX;
+    $('boxW').value = box0.w; $('boxH').value = box0.h; $('useBox').checked = !!cfg.productBox;
+    const saveBox = async () => {
+      cfg.productBox = $('useBox').checked ? currentBox() : null;
+      await C.saveConfig(cfg); broadcastChanged();
+    };
+    $('useBox').onchange = saveBox; $('boxW').onchange = saveBox; $('boxH').onchange = saveBox;
+    $('normalizeSel').onclick = async () => { const f = await selectedFrames(); if (f.length) await runNormalize(f); };
+    $('inspectSel').onclick = async () => { const f = await selectedFrames(); if (f.length) await runInspect(f); };
+    $('tidySel').onclick = async () => { const f = await selectedFrames(); if (f.length) await runTidy(f); };
+    $('inspectAll').onclick = async () => {
+      cfg = await C.getConfig();
+      const ids = Object.entries(cfg.frames).filter(([, fc]) => fc.kind === 'clothes' || fc.kind === 'acc').map(([id]) => id);
+      const frames = [];
+      for (const id of ids) { const f = await C.api.getById(id).catch(() => null); if (f) frames.push(f); }
+      if (!frames.length) { tidyStatus('시즌 의류·ACC 보드를 먼저 지정해 주세요.'); return; }
+      await runInspect(frames);
+    };
+    document.body.addEventListener('click', (e) => {
+      const id = e.target.getAttribute && e.target.getAttribute('data-zoom');
+      if (id) zoomTo(id);
+    });
+    await renderFrames();
+  }
+
+  init();
+})();

@@ -1,0 +1,203 @@
+/*
+ * 착장안 별표 도우미 - 백그라운드(headless)
+ * 앱을 설치한 사람이 보드를 열어 두면 계속 실행됩니다.
+ * 착장안 프레임에 사진이 새로 들어오면, 그 착장안의 시즌을 기준으로:
+ *   - 사진(+캡션 그룹)을 놓은 칸의 정가운데로 옮깁니다.
+ *   - 제품명이 없으면 출처 보드의 원본 제품명을 사진 아래에 달고 사진과 묶습니다.
+ *   - 같은 시즌 의류·ACC / 캐리재촬영 제품: 착장 순서상 첫 번째 사진에 별표가 없으면 별표를 답니다.
+ *   - 이전 시즌 의류(및 항상 이전시즌 보드) 제품: 이전시즌 태그를 답니다.
+ *   - 이전 시즌 ACC, 태그 제외 보드 제품: 아무것도 달지 않습니다.
+ *   - 중복 별표, 출처를 못 찾은 사진, 다음 시즌 제품은 알림으로 알려 줍니다.
+ * 시즌 의류·ACC 보드에 제품(사진·캡션·🟢·태그)을 추가하거나 캡션을 고치면, 잠시 뒤 그 제품을 정리합니다.
+ *   (캡션 Noto Sans 36·가운데·한 줄, 🟢 오른쪽 위, 사진+캡션+🟢+태그 그룹, 사진 틀 맞추기)
+ * 여러 사람이 동시에 보드를 열어도 겹치지 않도록, 각자 자기가 넣은 사진만 처리합니다.
+ */
+(function () {
+  'use strict';
+  const C = window.OutfitCore;
+
+  let index = null;
+  let indexing = null;
+  let pending = [];
+  let timer = null;
+  let busy = false;
+  let me = null;
+
+  function notify(msg, isError) {
+    try {
+      (isError ? miro.board.notifications.showError : miro.board.notifications.showInfo)(msg.slice(0, 80));
+    } catch (e) { console.log('[별표 도우미]', msg); }
+  }
+
+  async function ensureIndex(cfg) {
+    if (index) return index;
+    if (!indexing) {
+      indexing = C.buildIndex(cfg).then((idx) => { index = idx; indexing = null; return idx; })
+        .catch((e) => { indexing = null; throw e; });
+    }
+    return indexing;
+  }
+
+  async function handleSeason(cfg, season, imgs) {
+    if (!season) {
+      notify('이 착장안 프레임에 시즌이 지정되지 않았어요. 패널에서 시즌을 지정해 주세요.', true);
+      return;
+    }
+    // 붙여 넣은 제품을 칸 가운데로 먼저 옮기고 나서 표시를 답니다.
+    let snapped = 0;
+    if (cfg.snapToCell) {
+      for (const img of imgs) {
+        try { if (await C.snapToCell(await C.api.getById(img.id), cfg)) snapped++; } catch (e) { console.error(e); }
+      }
+    }
+    const idx = await ensureIndex(cfg);
+    const res = await C.audit(cfg, idx, season);
+    const newIds = new Set(imgs.map((i) => i.id));
+    const newOs = res.scan.images.filter((o) => newIds.has(o.item.id));
+    const fps = new Set(newOs.map((o) => o.fp));
+
+    let caps = 0, stars = 0, tags = 0;
+    for (const o of res.missingCaption) {
+      if (newIds.has(o.item.id) && (await C.addCaption(o))) caps++;
+    }
+    for (const o of res.missingStar) {
+      if (fps.has(o.fp)) { await C.addStar(o); stars++; }
+    }
+    for (const o of res.missingTag) {
+      if (newIds.has(o.item.id)) { await C.addPrevTag(o); tags++; }
+    }
+
+    const parts = [];
+    if (snapped) parts.push('칸 맞춤 ' + snapped + '개');
+    if (caps) parts.push('제품명 ' + caps + '개');
+    if (stars) parts.push('별표 ' + stars + '개');
+    if (tags) parts.push('이전시즌 태그 ' + tags + '개');
+    if (parts.length) notify('[' + season + '] ' + parts.join(', ') + '를 달았어요.');
+
+    const dups = res.duplicateStars.filter((d) => fps.has(d.first.fp));
+    if (dups.length) {
+      const names = [];
+      for (const d of dups.slice(0, 2)) names.push((await C.nameOf(d.entry.sourceId)) || '이름 없는 제품');
+      notify('중복 별표: ' + names.join(', ') + (dups.length > 2 ? ' 외 ' + (dups.length - 2) + '개' : '') + ' (패널에서 확인)', true);
+    }
+    const unknown = newOs.filter((o) => !o.entry);
+    if (unknown.length && cfg.notifyUnknown) notify('출처 보드에서 찾지 못한 사진 ' + unknown.length + '장이 있어요. (패널에서 확인)', true);
+    const future = newOs.filter((o) => o.entry && o.entry.role === 'future');
+    if (future.length) notify(season + '보다 나중 시즌 제품 ' + future.length + '장이 들어갔어요. 확인해 주세요.', true);
+  }
+
+  async function processPending() {
+    if (busy) { timer = setTimeout(processPending, 800); return; }
+    const batch = pending.splice(0);
+    if (!batch.length) return;
+    busy = true;
+    try {
+      me = me || (await miro.board.getUserInfo());
+      const cfg = await C.getConfig();
+      const fcOf = (id) => cfg.frames[id];
+
+      const fresh = await C.api.get({ id: batch.map((i) => i.id) });
+      const mine = fresh.filter((i) => i.type === 'image' && i.createdBy === me.id);
+      if (!mine.length) return;
+
+      // 출처 보드에 새 사진이 추가되면 목록을 다시 만듭니다.
+      if (mine.some((i) => fcOf(i.parentId) && fcOf(i.parentId).kind !== 'outfit')) index = null;
+
+      const bySeason = new Map();
+      let inTable = 0;
+      for (const img of mine) {
+        const fc = fcOf(img.parentId);
+        if (fc && fc.kind === 'outfit') {
+          const key = fc.season || '';
+          if (!bySeason.has(key)) bySeason.set(key, []);
+          bySeason.get(key).push(img);
+          continue;
+        }
+        if (img.parentId) {
+          const p = await C.api.getById(img.parentId).catch(() => null);
+          if (p && p.type === 'table') inTable++;
+        }
+      }
+      if (inTable) notify('표 칸 안에 들어간 사진 ' + inTable + '장은 자동 표시를 못 해요. 흰 보드 위에 올려 주세요.', true);
+      for (const [season, imgs] of bySeason) await handleSeason(cfg, season, imgs);
+    } catch (e) {
+      console.error(e);
+      notify('별표 도우미 오류: ' + (e && e.message ? e.message : e), true);
+    } finally {
+      busy = false;
+    }
+  }
+
+  // ---------- 시즌 보드 자동 정리 ----------
+  let tidyPending = new Set();
+  let tidyTimer = null;
+  let tidyBusy = false;
+  function queueTidy(ids, delay) {
+    ids.forEach((id) => tidyPending.add(id));
+    clearTimeout(tidyTimer);
+    // 캡션을 다 입력할 시간을 주기 위해 조금 기다렸다가 정리합니다.
+    tidyTimer = setTimeout(processTidy, delay);
+  }
+  async function processTidy() {
+    if (tidyBusy || busy) { tidyTimer = setTimeout(processTidy, 2000); return; }
+    const ids = [...tidyPending];
+    tidyPending = new Set();
+    if (!ids.length) return;
+    tidyBusy = true;
+    try {
+      const cfg = await C.getConfig();
+      if (!cfg.autoTidy) return;
+      me = me || (await miro.board.getUserInfo());
+      const items = await C.api.get({ id: ids });
+      const byFrame = new Map();
+      for (const it of items) {
+        if (it.createdBy !== me.id && it.modifiedBy !== me.id) continue;
+        const fc = cfg.frames[it.parentId];
+        if (!fc || (fc.kind !== 'clothes' && fc.kind !== 'acc')) continue;
+        if (!byFrame.has(it.parentId)) byFrame.set(it.parentId, new Set());
+        byFrame.get(it.parentId).add(it.id);
+      }
+      let changed = 0;
+      for (const [fid, set] of byFrame) {
+        const f = await C.api.getById(fid);
+        const r = await window.OutfitTidy.tidy(f, { onlyIds: set, box: cfg.productBox });
+        changed += r.changed;
+      }
+      if (changed) notify('시즌 보드 제품 ' + changed + '개를 정리했어요. (캡션·그룹)');
+    } catch (e) {
+      console.error(e);
+    } finally {
+      tidyBusy = false;
+    }
+  }
+
+  async function init() {
+    miro.board.ui.on('icon:click', async () => {
+      await miro.board.ui.openPanel({ url: 'panel.html' });
+    });
+    miro.board.ui.on('items:create', (ev) => {
+      const created = (ev.items || []).filter((i) => i.type === 'image' || i.type === 'text');
+      if (created.length) queueTidy(created.map((i) => i.id), 8000);
+      const imgs = (ev.items || []).filter((i) => i.type === 'image');
+      if (!imgs.length) return;
+      pending.push(...imgs);
+      clearTimeout(timer);
+      // 붙여넣기는 사진과 캡션이 연달아 만들어지므로 잠깐 모았다가 처리합니다.
+      timer = setTimeout(processPending, 1200);
+    });
+    // 캡션 글씨를 고치거나 제품을 옮겼을 때도 정리합니다. (미로의 실험 기능이라 없으면 건너뜀)
+    try {
+      miro.board.ui.on('experimental:items:update', (ev) => {
+        const changed = (ev.items || []).filter((i) => i.type === 'text' || i.type === 'image');
+        if (changed.length) queueTidy(changed.map((i) => i.id), 8000);
+      });
+    } catch (e) { /* 지원하지 않음 */ }
+    // 패널에서 설정을 바꾸면 목록을 새로 만들도록 신호를 받습니다.
+    try {
+      const ch = new BroadcastChannel('outfit-star-helper');
+      ch.onmessage = (m) => { if (m.data === 'config-changed') index = null; };
+    } catch (e) { /* 지원하지 않는 브라우저 */ }
+  }
+
+  init();
+})();

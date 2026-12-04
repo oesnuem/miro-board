@@ -1,0 +1,8 @@
+# 미로 앱 설정 화면의 "App manifest"에 붙여 넣으세요.
+# sdkUri 는 실제로 파일을 올린 주소로 바꿔 주세요. (예: GitHub Pages 주소)
+appName: 착장안 별표 도우미
+sdkVersion: SDK_V2
+sdkUri: https://YOUR-GITHUB-ID.github.io/outfit-star-helper/index.html
+scopes:
+  - boards:read
+  - boards:write
