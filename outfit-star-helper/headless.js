@@ -15,6 +15,7 @@
 (function () {
   'use strict';
   const C = window.OutfitCore;
+  window.__oshDebug = true; // 임시 진단
 
   let index = null;
   let indexing = null;
@@ -117,6 +118,7 @@
         // 앱이 방금 옮긴 사진은 다시 처리하지 않아요.
         return !(handledAt.get(i.id) > now - 6000);
       });
+      if (window.__oshDebug) notify('[디버그] 사진 ' + fresh.filter((i) => i.type === 'image').length + '장 중 처리 대상 ' + mine.length + '장, 부모 ' + mine.map((i) => (cfg.frames[i.parentId] || {}).kind).join(','));
       if (!mine.length) return;
 
       // 출처 보드에 새 사진이 추가되면 목록을 다시 만듭니다.
@@ -191,10 +193,12 @@
   }
 
   async function init() {
+    if (window.__oshDebug) setTimeout(() => notify('[디버그] 백그라운드 시작'), 3000);
     miro.board.ui.on('icon:click', async () => {
       await miro.board.ui.openPanel({ url: 'panel.html?t=' + Date.now() });
     });
     const queueOutfit = (items) => {
+      if (window.__oshDebug) notify('[디버그] 이벤트 ' + (items || []).map((i) => i.type).join(','));
       const cand = (items || []).filter((i) => i.type === 'image' || i.type === 'group');
       if (!cand.length) return;
       pending.push(...cand);
