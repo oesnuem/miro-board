@@ -10,6 +10,9 @@
   </script>
   <style>
     * { box-sizing: border-box; }
+    /* Miro 패널 안에서도 아래까지 스크롤되도록 body를 스크롤 영역으로 써요. */
+    html { height: 100%; overflow: hidden; }
+    body { height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; }
     body { font-family: -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; font-size: 13px; color: #1a1a1a; margin: 0; padding: 12px; }
     h2 { font-size: 14px; margin: 16px 0 8px; }
     h2:first-child { margin-top: 0; }

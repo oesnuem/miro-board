@@ -117,7 +117,9 @@
     res.missingCaption.forEach((o) => need.add(o.entry.sourceId));
     res.unused.forEach((e) => need.add(e.sourceId));
     res.future.forEach((o) => need.add(o.entry.sourceId));
-    for (const id of need) names.set(id, (await C.nameOf(id)) || '이름 없는 제품');
+    const needIds = [...need];
+    const got = await C.pmap(needIds, 8, (id) => C.nameOf(id));
+    needIds.forEach((id, k) => names.set(id, got[k] || '이름 없는 제품'));
     const nm = (sourceId) => names.get(sourceId) || '이름 없는 제품';
     const roleTag = (o) => o.entry ? '<span class="tag">' + esc(C.ROLES[o.entry.role].label) + '</span>' : '';
 

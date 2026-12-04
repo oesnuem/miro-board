@@ -88,7 +88,7 @@
   // 그래도 한도에 걸리면 20초 쉬었다가 다시 시도합니다.
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // 한도는 1분 100,000 · 1시간 1,000,000 크레딧이에요. 둘 다 여유를 두고 지킵니다.
-  const RL = { minute: 60000, hour: 800000, log: [] };
+  const RL = { minute: 80000, hour: 900000, log: [] };
   async function spend(cost) {
     for (;;) {
       const now = Date.now();
@@ -202,6 +202,32 @@
   function isCaptionText(s) {
     return s && s !== PREV_TAG_PLAIN && !s.startsWith('&#') && !s.includes(STAR_CHAR);
   }
+  // 출처 보드를 읽을 때 한 번에 모든 사진의 제품명을 찾아 둡니다. (검수 목록에 이름을 붙일 때 다시 조회하지 않게)
+  function capOf(img, t) {
+    const st = t.style || {};
+    return {
+      name: strip(t.content), content: t.content,
+      style: { color: st.color, fontFamily: st.fontFamily, textAlign: st.textAlign || 'center' },
+      relFs: (st.fontSize || 14) / img.width, relW: (t.width || img.width) / img.width, relDy: (t.y - img.y) / img.height,
+    };
+  }
+  function prefetchCaptions(kids) {
+    const texts = kids.filter((t) => t.type === 'text' && t.x != null && isCaptionText(strip(t.content)));
+    const byGroup = new Map();
+    texts.forEach((t) => { if (t.groupId) { if (!byGroup.has(t.groupId)) byGroup.set(t.groupId, []); byGroup.get(t.groupId).push(t); } });
+    for (const img of kids) {
+      if (img.type !== 'image' || img.x == null || !img.width) continue;
+      const bottom = img.y + img.height / 2;
+      let cands = img.groupId ? (byGroup.get(img.groupId) || []) : [];
+      if (!cands.length) {
+        cands = texts.filter((t) => Math.abs(t.x - img.x) < img.width * 0.6 && t.y > bottom - 20 && t.y < bottom + img.height * 0.5);
+      }
+      cands = [...cands].sort((a, b) => a.y - b.y);
+      const cap = cands[0] ? capOf(img, cands[0]) : { name: '' };
+      capCache.set(img.id, cap);
+      try { localStorage.setItem('osh-cap:' + img.id, JSON.stringify(cap)); } catch (e) { /* 무시 */ }
+    }
+  }
   async function sourceCaption(sourceId) {
     if (capCache.has(sourceId)) return capCache.get(sourceId);
     let cached = null;
@@ -267,6 +293,7 @@
       const kids = await getItems(f.childrenIds);
       const order = fc.season ? seasonOrder(fc.season) : null;
       kids.filter((k) => k.type === 'image').forEach((img) => jobs.push({ img, kind: fc.kind, order }));
+      prefetchCaptions(kids);
     }
     const fps = await pmap(jobs, 8, (j) => fingerprint(j.img), onProgress && ((d, t) => onProgress('출처 사진 읽는 중', d, t)));
     const index = new Map();
@@ -528,7 +555,7 @@
   global.OutfitCore = {
     KINDS, ROLES, DEFAULTS, STAR_CHAR, PREV_TAG_PLAIN, SEASONS,
     strip, api, sleep, parseSeason, seasonOrder, getConfig, saveConfig, outfitSeasons, detectSeason,
-    fingerprint, buildIndex, classify, scanOutfits, audit, nameOf,
+    fingerprint, buildIndex, pmap, classify, scanOutfits, audit, nameOf,
     hasStar, hasTag, hasCaption, addStar, addPrevTag, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
   };
 })(window);
