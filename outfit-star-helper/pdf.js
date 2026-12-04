@@ -107,8 +107,19 @@
   // 프레임 하나를 PDF 한 페이지로 그립니다.
   async function drawFrame(doc, frame, onProgress, preview) {
     const kids = (await getAll(frame.childrenIds)).filter((k) => k.x != null);
-    const s = Math.min((PAGE.w - PAGE.margin * 2) / frame.width, (PAGE.h - PAGE.margin * 2) / frame.height); // mm per board unit
-    const ox = (PAGE.w - frame.width * s) / 2, oy = (PAGE.h - frame.height * s) / 2;
+    // 보드의 빈 여백은 빼고, 칸 격자와 내용이 있는 부분만 A4에 꽉 차게 맞춰요.
+    let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+    for (const k of kids) {
+      const w = k.width || 0, h = k.height || 0;
+      bx0 = Math.min(bx0, k.x - w / 2); by0 = Math.min(by0, k.y - h / 2);
+      bx1 = Math.max(bx1, k.x + w / 2); by1 = Math.max(by1, k.y + h / 2);
+    }
+    if (!isFinite(bx0)) { bx0 = 0; by0 = 0; bx1 = frame.width; by1 = frame.height; }
+    const pad = 20;
+    bx0 = Math.max(0, bx0 - pad); by0 = Math.max(0, by0 - pad); bx1 = Math.min(frame.width, bx1 + pad); by1 = Math.min(frame.height, by1 + pad);
+    const cw0 = bx1 - bx0, ch0 = by1 - by0;
+    const s = Math.min((PAGE.w - PAGE.margin * 2) / cw0, (PAGE.h - PAGE.margin * 2) / ch0); // mm per board unit
+    const ox = (PAGE.w - cw0 * s) / 2 - bx0 * s, oy = (PAGE.h - ch0 * s) / 2 - by0 * s;
     const X = (x) => ox + x * s, Y = (y) => oy + y * s;
 
     // 1) 칸 격자와 도형 (선으로)

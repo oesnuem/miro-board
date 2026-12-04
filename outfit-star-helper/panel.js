@@ -183,7 +183,10 @@
         st.textContent = p + '/' + pt + '쪽 만드는 중 · 사진 ' + i + '/' + it;
       });
       st.innerHTML = 'PDF ' + r.pages + '쪽을 만들었어요 (' + (r.size / 1048576).toFixed(1) + 'MB). 내려받기가 시작되지 않으면 ' +
-        '<a href="' + r.url + '" download="' + esc(fileName) + '" target="_blank">여기를 눌러 저장</a>하세요.';
+        '<a href="' + r.url + '" download="' + esc(fileName) + '" target="_blank">여기를 눌러 저장</a>하거나 ' +
+        '<a href="#" id="pdfOpen">새 창에서 열기</a>를 눌러 주세요.';
+      const op = document.getElementById('pdfOpen');
+      if (op) op.onclick = (ev) => { ev.preventDefault(); window.open(r.url, '_blank'); };
     } catch (e) {
       console.error(e);
       st.textContent = 'PDF를 만들지 못했어요: ' + (e && e.message ? e.message : e);
