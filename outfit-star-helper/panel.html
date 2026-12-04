@@ -6,7 +6,7 @@
   <script src="https://miro.com/app/static/sdk/v2/miro.js"></script>
   <script>
     // 항상 최신 파일을 쓰도록 주소 끝에 시각을 붙여 불러와요. (GitHub Pages는 파일을 10분 동안 캐시해요)
-    ['core.js','tidy.js'].forEach(function (f) { document.write('<script src="' + f + '?t=' + Date.now() + '"><\/script>'); });
+    ['core.js','tidy.js','pdf.js'].forEach(function (f) { document.write('<script src="' + f + '?t=' + Date.now() + '"><\/script>'); });
   </script>
   <style>
     * { box-sizing: border-box; }
@@ -63,7 +63,15 @@
   </div>
 
   <div class="section">
-    <h2>4. 시즌 보드 정리</h2>
+    <h2>4. 인쇄용 PDF (원본 화질)</h2>
+    <div class="muted">착장안 흰 보드를 A4 세로 한 장씩, 사진은 올린 원본 화질 그대로 넣어 PDF로 만들어요. 미로의 PDF 저장보다 사진이 선명해요.</div>
+    <div class="row"><button id="pdfSel">선택한 착장안 보드로 만들기</button></div>
+    <div class="row"><button class="primary" id="pdfSeason">3번에서 고른 시즌 착장안 전체로 만들기</button></div>
+    <div id="pdfStatus" class="muted"></div>
+  </div>
+
+  <div class="section">
+    <h2>5. 시즌 보드 정리</h2>
     <div class="muted">제품명 캡션을 Noto Sans 36 · 가운데 정렬 · 한 줄로 맞추고, 🟢를 사진 오른쪽 위로 옮기고, 사진 + 캡션 + 🟢 + 컬러 주의 태그를 한 그룹으로 묶어요. 이미 묶인 그룹은 그대로 존중하고, 빠진 것만 더해서 다시 묶어요.</div>
     <div class="row"><label><input type="checkbox" id="useBox" /> 사진 크기 통일</label> 가로 <input type="number" id="boxW" min="100" step="1" style="width:64px" /> × 세로 <input type="number" id="boxH" min="100" step="1" style="width:64px" /></div>
     <div class="muted">모든 사진을 이 틀 안에 꼭 맞게 맞춰요. 기본 540 × 640은 착장안 한 칸(635 × 873)에 사진 + 제품명 + 태그가 여유 있게 들어가는 크기예요. 옆 사진과 겹치게 되는 사진은 건너뛰고 알려 드려요.</div>

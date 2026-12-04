@@ -171,6 +171,27 @@
 
   const progress = (label, d, t) => status(label + ' ' + d + ' / ' + t);
 
+  async function runPdf(frames, name) {
+    const st = $('pdfStatus');
+    $('pdfSel').disabled = $('pdfSeason').disabled = true;
+    try {
+      st.textContent = 'PDF 준비 중…';
+      const d = new Date();
+      const stamp = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+      const fileName = name + ' ' + stamp + '.pdf';
+      const r = await window.OutfitPdf.makePdf(frames, fileName, (p, pt, i, it) => {
+        st.textContent = p + '/' + pt + '쪽 만드는 중 · 사진 ' + i + '/' + it;
+      });
+      st.innerHTML = 'PDF ' + r.pages + '쪽을 만들었어요 (' + (r.size / 1048576).toFixed(1) + 'MB). 내려받기가 시작되지 않으면 ' +
+        '<a href="' + r.url + '" download="' + esc(fileName) + '" target="_blank">여기를 눌러 저장</a>하세요.';
+    } catch (e) {
+      console.error(e);
+      st.textContent = 'PDF를 만들지 못했어요: ' + (e && e.message ? e.message : e);
+    } finally {
+      $('pdfSel').disabled = $('pdfSeason').disabled = false;
+    }
+  }
+
   async function runAudit() {
     $('runAudit').disabled = true;
     try {
@@ -312,6 +333,20 @@
       broadcastChanged();
     };
     $('runAudit').onclick = runAudit;
+    $('pdfSel').onclick = async () => {
+      const sel = (await miro.board.getSelection()).filter((i) => i.type === 'frame');
+      if (!sel.length) { $('pdfStatus').textContent = '보드에서 착장안 흰 보드를 먼저 선택해 주세요.'; return; }
+      await runPdf(sel, '착장안');
+    };
+    $('pdfSeason').onclick = async () => {
+      cfg = await C.getConfig();
+      const season = $('auditSeason').value;
+      const ids = Object.entries(cfg.frames).filter(([, fc]) => fc.kind === 'outfit' && fc.season === season).map(([id]) => id);
+      if (!ids.length) { $('pdfStatus').textContent = '착장안 보드가 지정되지 않았어요.'; return; }
+      const frames = [];
+      for (const id of ids) { const f = await C.api.getById(id).catch(() => null); if (f) frames.push(f); }
+      await runPdf(frames, season + ' 착장안');
+    };
     $('autoTidy').checked = cfg.autoTidy;
     $('autoTidy').onchange = async () => { cfg.autoTidy = $('autoTidy').checked; await C.saveConfig(cfg); broadcastChanged(); };
     const box0 = cfg.productBox || T.DEFAULT_BOX;
