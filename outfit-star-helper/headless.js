@@ -25,8 +25,18 @@
   let me = null;
   const handledAt = new Map(); // 사진 id -> 앱이 마지막으로 처리한 시각
 
+  function dbg(msg) {
+    try {
+      const a = JSON.parse(localStorage.getItem('osh-debug') || '[]');
+      a.push(new Date().toTimeString().slice(0, 8) + ' ' + msg);
+      localStorage.setItem('osh-debug', JSON.stringify(a.slice(-25)));
+    } catch (e) { /* 무시 */ }
+  }
+  window.__oshDbg = dbg;
+  window.addEventListener('error', (e) => dbg('ERR ' + e.message));
+  window.addEventListener('unhandledrejection', (e) => dbg('REJ ' + (e.reason && e.reason.message || e.reason)));
   function notify(msg, isError) {
-    if (window.__oshDebug) console.log('[OSH]', msg);
+    if (window.__oshDebug) dbg('notify: ' + msg);
     try {
       (isError ? miro.board.notifications.showError : miro.board.notifications.showInfo)(msg.slice(0, 80));
     } catch (e) { console.log('[별표 도우미]', msg); }
@@ -144,6 +154,7 @@
       for (const [season, imgs] of bySeason) await handleSeason(cfg, season, imgs);
     } catch (e) {
       console.error(e);
+      dbg('processPending 오류: ' + (e && e.stack ? e.stack.slice(0, 200) : e));
       notify('별표 도우미 오류: ' + (e && e.message ? e.message : e), true);
     } finally {
       busy = false;
@@ -194,7 +205,7 @@
   }
 
   async function init() {
-    if (window.__oshDebug) { console.log('[OSH] init', location.href); setTimeout(() => notify('[디버그] 백그라운드 시작'), 3000); }
+    if (window.__oshDebug) { dbg('init ' + location.pathname + ' core=' + !!window.OutfitCore); setTimeout(() => notify('[디버그] 백그라운드 시작'), 3000); }
     miro.board.ui.on('icon:click', async () => {
       await miro.board.ui.openPanel({ url: 'panel.html?t=' + Date.now() });
     });
