@@ -31,15 +31,24 @@
     .count { font-weight: 600; }
     #status { min-height: 18px; margin: 6px 0; }
     details summary { cursor: pointer; padding: 4px 0; }
+    .legend { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; margin: 8px 0; font-size: 12px; }
+    .legend b { font-weight: 600; white-space: nowrap; }
+    .legend span { color: #6b6b6b; }
+    .ftable { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .ftable td { padding: 4px 2px; border-bottom: 1px solid #eee; vertical-align: middle; }
+    .ftable td.fname { word-break: break-all; }
+    .ftable select { width: 100%; padding: 4px; }
+    .ftable input[type=text] { width: 58px; padding: 4px; }
+    .ftable tr.group td { background: #f7f7f7; font-weight: 600; padding-top: 8px; }
+    .ftable .hint { color: #b26b00; }
   </style>
 </head>
 <body>
   <h2>1. 보드 지정</h2>
-  <div class="muted">보드에서 프레임을 선택하고 종류를 누르세요. 시즌은 비워 두면 프레임 안의 큰 글씨(예: 26WI)에서 자동으로 읽어요.</div>
-  <div class="row"><label>시즌 <input type="text" id="season" placeholder="예: 27SP" /></label></div>
-  <div class="kinds" id="kindButtons"></div>
-  <div class="row"><button id="clearKind">선택한 프레임 지정 해제</button></div>
-  <div id="frameList"></div>
+  <div class="muted">보드에 있는 프레임마다 종류를 고르세요. 시즌이 필요한 종류는 시즌도 적어요(예: 26WI, 27SP).</div>
+  <div id="kindLegend" class="legend"></div>
+  <div class="row"><button id="suggestKinds">비어 있는 칸 자동 추천</button> <button id="reloadFrames">새로고침</button></div>
+  <div id="frameTable" class="muted">프레임 불러오는 중…</div>
 
   <div class="section">
     <h2>2. 설정</h2>

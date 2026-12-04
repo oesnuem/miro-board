@@ -5,7 +5,7 @@
  * 핵심 아이디어
  *  - 사진은 "이미지 지문"(미로가 만드는 미리보기 이미지의 SHA-256)으로 구분합니다.
  *    복사/붙여넣기한 사진은 원본과 지문이 같아서, 캡션이 없어도 출처 보드를 찾을 수 있습니다.
- *  - 프레임마다 종류와 시즌을 지정합니다: 시즌 의류 / 시즌 ACC / 캐리재촬영 / 항상 이전시즌 / 태그 제외 / 착장안
+ *  - 프레임마다 종류와 시즌을 지정합니다: 착장안 / 시즌 의류 / 시즌 ACC / 캐리재촬영 / 이전시즌 의류 / 기존 ACC
  *  - 판단은 항상 "그 착장안의 시즌" 기준입니다.
  *      같은 시즌 의류·ACC → ⭐ / 이전 시즌 의류 → 이전시즌 / 이전 시즌 ACC → 표시 없음 / 캐리재촬영 → 항상 ⭐
  *  - 착장 순서 = 착장안 프레임 왼쪽→오른쪽, 프레임 안에서는 칸(열) 왼쪽→오른쪽, 같은 칸이면 위→아래
@@ -14,13 +14,14 @@
   'use strict';
 
   // 프레임 종류 (패널에서 프레임마다 지정)
+  // 종류 이름은 "보드 이름"만, 무엇을 다는지는 rule에 같은 형식으로 적어요.
   const KINDS = {
-    clothes: { label: '시즌 의류 보드',                needsSeason: true },
-    acc:     { label: '시즌 ACC (NEW) 보드',          needsSeason: true },
-    carry:   { label: '캐리재촬영 (항상 ⭐)',          needsSeason: false },
-    prev:    { label: '항상 이전시즌 (기본 티셔츠 등)', needsSeason: false },
-    exclude: { label: '태그 제외 (ACC 기존 등)',       needsSeason: false },
-    outfit:  { label: '착장안',                       needsSeason: true },
+    outfit:  { label: '착장안',        rule: '검수·자동 표시 대상',          needsSeason: true },
+    clothes: { label: '시즌 의류',     rule: '같은 시즌 ⭐ · 이후 시즌 이전시즌', needsSeason: true },
+    acc:     { label: '시즌 ACC',      rule: '같은 시즌 ⭐ · 이후 시즌 표시 없음', needsSeason: true },
+    carry:   { label: '캐리재촬영',    rule: '항상 ⭐',                       needsSeason: false },
+    prev:    { label: '이전시즌 의류', rule: '항상 이전시즌 태그',            needsSeason: false },
+    exclude: { label: '기존 ACC',      rule: '표시 없음',                     needsSeason: false },
   };
   // 착장안 시즌을 기준으로 판단한 결과
   const ROLES = {
