@@ -17,8 +17,8 @@
   // 종류 이름은 "보드 이름"만, 무엇을 다는지는 rule에 같은 형식으로 적어요.
   const KINDS = {
     outfit:  { label: '착장안',        rule: '검수·자동 표시 대상',          needsSeason: true },
-    clothes: { label: '시즌 의류',     rule: '같은 시즌 ⭐ · 이후 시즌 이전시즌', needsSeason: true },
-    acc:     { label: '시즌 ACC',      rule: '같은 시즌 ⭐ · 이후 시즌 표시 없음', needsSeason: true },
+    clothes: { label: 'NEW 시즌 의류',     rule: '같은 시즌 ⭐ · 이후 시즌 이전시즌', needsSeason: true },
+    acc:     { label: 'NEW 시즌 ACC',      rule: '같은 시즌 ⭐ · 이후 시즌 표시 없음', needsSeason: true },
     carry:   { label: '캐리재촬영',    rule: '항상 ⭐',                       needsSeason: false },
     prev:    { label: '이전시즌 의류', rule: '항상 이전시즌 태그',            needsSeason: false },
     exclude: { label: '기존 ACC',      rule: '표시 없음',                     needsSeason: false },

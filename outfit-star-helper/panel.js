@@ -36,159 +36,54 @@
     return '제목 없는 프레임';
   }
 
-  // ---------- 보드 지정: 보드의 모든 프레임을 표로 보여 주고 종류·시즌을 고릅니다 ----------
-  let frameRows = [];          // [{ f, name, images, grid }]
-  let suggestions = {};        // id -> { kind, season }
-
-  // kidsByFrame: 프레임 id -> 그 안의 글씨·도형·사진 (보드 전체를 세 번만 조회해서 나눠 담아요)
-  function describeFrame(f, kids) {
-    const images = kids.filter((k) => k.type === 'image').length;
-    const tall = kids.filter((k) => k.type === 'shape' && k.height > f.height * 0.5 && k.width < f.width * 0.5).length;
-    const texts = kids.filter((k) => k.type === 'text' && C.strip(k.content) && !/^&#/.test(C.strip(k.content)))
-      .sort((a, b) => ((b.style && b.style.fontSize) || 0) - ((a.style && a.style.fontSize) || 0));
-    // 이름은 시즌 글씨(26WI 등) → 보드 이름 글씨(캐리재촬영·기본 티셔츠·이전 시즌 의류) → 가장 큰 글씨 순으로 골라요.
-    const clean = (t) => C.strip(t.content).replace(/&[^;]+;/g, '').trim();
-    const pick = texts.find((t) => C.parseSeason(clean(t)) && clean(t).length <= 12)
-      || texts.find((t) => /캐리\s*재촬영|기본\s*티셔츠|이전\s*시즌|ACC/i.test(clean(t)))
-      || texts[0];
-    const head = f.title || (pick ? clean(pick).slice(0, 24) : '');
-    return { f, head, images, grid: tall >= 5, texts: texts.slice(0, 8).map((t) => C.strip(t.content)) };
-  }
-
-  function rowName(r, idx) {
-    if (r.head) return r.head + (r.images ? ' · 사진 ' + r.images : '');
-    if (r.grid) return '착장 보드 ' + idx;
-    return '제목 없음 · 사진 ' + r.images;
-  }
-
-  // 큰 글씨로 종류를 추측합니다. 확실하지 않으면 비워 둡니다.
-  async function suggestFor(r, rowsSorted) {
-    const all = r.texts.join(' ');
-    if (/캐리\s*재촬영/.test(all)) return { kind: 'carry', season: null };
-    if (/기본\s*티셔츠|이전\s*시즌/.test(all)) return { kind: 'prev', season: null };
-    if (r.grid) {
-      // 같은 줄(같은 높이)에 있는 착장 보드 중 시즌을 아는 것을 따르고, 없으면 보드 위쪽 제목에서 읽어요.
-      const same = rowsSorted.filter((o) => o.grid && Math.abs(o.f.y - r.f.y) < 50);
-      for (const o of same) { const c = cfg.frames[o.f.id]; if (c && c.kind === 'outfit' && c.season) return { kind: 'outfit', season: c.season }; }
-      const left = Math.min(...same.map((o) => o.f.x - o.f.width / 2));
-      const top = r.f.y - r.f.height / 2;
-      const near = (await C.api.get({ type: 'text' })).filter((t) => !t.parentId && t.y < top && t.y > top - 2500
-        && t.x > left - 1000 && t.x < left + 20000 && C.parseSeason(C.strip(t.content)));
-      return { kind: 'outfit', season: near.length ? C.parseSeason(C.strip(near[0].content)).code : null };
-    }
-    const season = await C.detectSeason(r.f);
-    if (season && r.images >= 5) return { kind: /ACC/i.test(all) ? 'acc' : 'clothes', season };
-    return null;
-  }
-
-  // 종류 고르기: 누르면 바로 아래에 종류 버튼이 펼쳐져요.
-  const kindButton = (cur) => '<button class="kbtn' + (cur ? '' : ' empty') + '" data-k>' + esc(cur ? C.KINDS[cur].label : '지정 안 함') + ' ▾</button>';
-  const kindMenu = (id, cur) => '<tr class="kmenu" data-menu-for="' + id + '"><td colspan="4">'
-    + Object.entries(C.KINDS).map(([k, v]) => '<button class="chip' + (k === cur ? ' on' : '') + '" data-pick="' + k + '">' + esc(v.label) + '</button>').join('')
-    + '<button class="chip none" data-pick="">지정 안 함</button></td></tr>';
-
-  async function loadFrames() {
-    $('frameTable').textContent = '프레임 불러오는 중…';
-    const frames = await C.api.get({ type: 'frame' });
-    const kidsByFrame = {};
-    for (const type of ['text', 'shape', 'image']) {
-      $('frameTable').textContent = '프레임 불러오는 중… (' + type + ')';
-      for (const it of await C.api.get({ type })) if (it.parentId) (kidsByFrame[it.parentId] = kidsByFrame[it.parentId] || []).push(it);
-    }
-    frameRows = frames.map((f) => describeFrame(f, kidsByFrame[f.id] || []));
-    frameRows.sort((a, b) => (a.f.y - a.f.height / 2) - (b.f.y - b.f.height / 2) || (a.f.x - b.f.x));
-    // 지정된 프레임 중 지워진 것은 설정에서도 정리
-    const live = new Set(frames.map((f) => f.id));
-    let removed = 0;
-    for (const id of Object.keys(cfg.frames)) if (!live.has(id)) { delete cfg.frames[id]; removed++; }
-    if (removed) { await C.saveConfig(cfg); broadcastChanged(); }
-    renderFrames();
-  }
-
-  function renderFrames() {
-    let gridNo = 0;
-    const named = frameRows.map((r) => ({ r, name: rowName(r, r.grid ? ++gridNo : 0) }));
-    const order = Object.keys(C.KINDS);
-    const groups = [...order.map((k) => [k, C.KINDS[k].label]), ['', '지정 안 된 프레임']];
-    let html = '<table class="ftable">';
-    for (const [k, title] of groups) {
-      const rows = named.filter(({ r }) => ((cfg.frames[r.f.id] || {}).kind || '') === k);
-      if (!rows.length) continue;
-      html += '<tr class="group"><td colspan="4">' + esc(title) + ' <span class="count">' + rows.length + '</span></td></tr>';
-      for (const { r, name } of rows) {
-        const c = cfg.frames[r.f.id] || {};
-        const sug = !c.kind && suggestions[r.f.id];
-        const kind = c.kind || (sug ? sug.kind : '');
-        const season = c.season || (sug ? sug.season || '' : '');
-        const needs = kind && C.KINDS[kind].needsSeason;
-        html += '<tr data-id="' + r.f.id + '" data-kind="' + kind + '"><td class="fname">' + esc(name) + (sug ? ' <span class="hint">추천</span>' : '') + '</td>'
-          + '<td style="width:100px">' + kindButton(kind) + '</td>'
-          + '<td style="width:64px">' + (needs ? '<input type="text" data-s value="' + esc(season) + '" placeholder="시즌" />' : '') + '</td>'
-          + '<td style="width:28px"><a data-zoom="' + r.f.id + '">보기</a></td></tr>';
+  async function renderFrames() {
+    const byKind = {};
+    for (const [id, fc] of Object.entries(cfg.frames)) (byKind[fc.kind] = byKind[fc.kind] || []).push([id, fc]);
+    let html = '';
+    for (const kind of Object.keys(C.KINDS)) {
+      const list = (byKind[kind] || []).sort((a, b) => (C.seasonOrder(b[1].season) || 0) - (C.seasonOrder(a[1].season) || 0));
+      html += '<details><summary>' + esc(C.KINDS[kind].label) + ' <span class="count">' + list.length + '</span></summary><ul>';
+      for (const [id, fc] of list) {
+        const f = await C.api.getById(id).catch(() => null);
+        const label = f ? await frameLabel(f) : '(삭제된 프레임)';
+        const season = fc.season ? '<span class="tag">' + esc(fc.season) + '</span>' : '';
+        html += '<li><span class="name">' + season + esc(label) + '</span><a data-zoom="' + id + '">보기</a></li>';
       }
+      html += '</ul></details>';
     }
-    html += '</table>';
-    if (Object.keys(suggestions).length) html += '<div class="row"><button class="primary" id="saveSuggest">추천대로 저장</button></div>';
-    $('frameTable').innerHTML = html;
-    $('kindLegend').innerHTML = Object.values(C.KINDS).map((v) => '<b>' + esc(v.label) + '</b><span>' + esc(v.rule) + '</span>').join('');
-    if ($('saveSuggest')) $('saveSuggest').onclick = saveSuggestions;
+    $('frameList').innerHTML = html;
     renderSeasonSelect();
-  }
-
-  async function saveRow(tr) {
-    const id = tr.getAttribute('data-id');
-    const kind = tr.getAttribute('data-kind') || '';
-    const sIn = tr.querySelector('[data-s]');
-    delete suggestions[id];
-    if (!kind) { delete cfg.frames[id]; }
-    else if (C.KINDS[kind].needsSeason) {
-      const typed = sIn ? sIn.value.trim() : '';
-      let season = typed ? C.parseSeason(typed) : null;
-      if (typed && !season) { miro.board.notifications.showError('시즌은 26WI, 27SP처럼 입력해 주세요.'); return; }
-      let code = season ? season.code : await C.detectSeason(await C.api.getById(id));
-      if (!code) {
-        cfg.frames[id] = { kind, season: null };
-        await C.saveConfig(cfg); broadcastChanged(); renderFrames();
-        miro.board.notifications.showError('시즌을 못 읽었어요. 시즌 칸에 직접 적어 주세요.');
-        return;
-      }
-      cfg.frames[id] = { kind, season: code };
-    } else cfg.frames[id] = { kind, season: null };
-    await C.saveConfig(cfg);
-    broadcastChanged();
-    renderFrames();
-  }
-
-  async function suggestAll() {
-    $('suggestKinds').disabled = true;
-    suggestions = {};
-    for (const r of frameRows) {
-      if (cfg.frames[r.f.id]) continue;
-      const s = await suggestFor(r, frameRows).catch(() => null);
-      if (s) suggestions[r.f.id] = s;
-    }
-    $('suggestKinds').disabled = false;
-    const n = Object.keys(suggestions).length;
-    miro.board.notifications.showInfo(n ? n + '개 프레임에 추천을 채웠어요. 확인 후 "추천대로 저장"을 누르세요.' : '추천할 수 있는 프레임이 없어요.');
-    renderFrames();
-  }
-
-  async function saveSuggestions() {
-    for (const [id, s] of Object.entries(suggestions)) {
-      if (C.KINDS[s.kind].needsSeason && !s.season) continue;
-      cfg.frames[id] = { kind: s.kind, season: s.season || null };
-      delete suggestions[id];
-    }
-    await C.saveConfig(cfg);
-    broadcastChanged();
-    renderFrames();
-    if (Object.keys(suggestions).length) miro.board.notifications.showError('시즌을 못 찾은 프레임은 저장하지 않았어요. 시즌을 적어 주세요.');
   }
 
   function renderSeasonSelect() {
     const seasons = C.outfitSeasons(cfg);
     const cur = $('auditSeason').value;
     $('auditSeason').innerHTML = seasons.map((s) => '<option' + (s === cur ? ' selected' : '') + '>' + esc(s) + '</option>').join('');
+  }
+
+  async function assign(kind) {
+    const sel = (await miro.board.getSelection()).filter((i) => i.type === 'frame');
+    if (!sel.length) { miro.board.notifications.showError('보드에서 프레임을 먼저 선택해 주세요.'); return; }
+    const typed = $('season').value.trim();
+    const typedSeason = typed ? C.parseSeason(typed) : null;
+    if (typed && !typedSeason) { miro.board.notifications.showError('시즌은 26WI, 27SP처럼 입력해 주세요.'); return; }
+    let ok = 0;
+    const failed = [];
+    for (const f of sel) {
+      if (!kind) { delete cfg.frames[f.id]; ok++; continue; }
+      let season = null;
+      if (C.KINDS[kind].needsSeason) {
+        season = typedSeason ? typedSeason.code : await C.detectSeason(f);
+        if (!season) { failed.push(f); continue; }
+      }
+      cfg.frames[f.id] = { kind, season };
+      ok++;
+    }
+    await C.saveConfig(cfg);
+    broadcastChanged();
+    if (ok) miro.board.notifications.showInfo(ok + '개 프레임을 ' + (kind ? C.KINDS[kind].label : '지정 해제') + '로 저장했어요.');
+    if (failed.length) miro.board.notifications.showError(failed.length + '개 프레임은 시즌을 못 읽었어요. 시즌 칸에 입력하고 다시 눌러 주세요.');
+    await renderFrames();
   }
 
   function itemRow(label, id, extra) {
@@ -373,32 +268,10 @@
 
   async function init() {
     cfg = await C.getConfig();
-    $('frameTable').addEventListener('change', (e) => {
-      const tr = e.target.closest('tr[data-id]');
-      if (tr && e.target.matches('[data-s]')) saveRow(tr);
-    });
-    $('frameTable').addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-k]');
-      if (btn) {
-        const tr = btn.closest('tr[data-id]');
-        const id = tr.getAttribute('data-id');
-        const open = $('frameTable').querySelector('tr.kmenu');
-        const wasMine = open && open.getAttribute('data-menu-for') === id;
-        if (open) open.remove();
-        if (!wasMine) tr.insertAdjacentHTML('afterend', kindMenu(id, tr.getAttribute('data-kind')));
-        return;
-      }
-      const pick = e.target.closest('[data-pick]');
-      if (pick) {
-        const menu = pick.closest('tr.kmenu');
-        const tr = $('frameTable').querySelector('tr[data-id="' + menu.getAttribute('data-menu-for') + '"]');
-        menu.remove();
-        tr.setAttribute('data-kind', pick.getAttribute('data-pick'));
-        saveRow(tr); // 시즌이 필요한 종류는 프레임 안 큰 글씨에서 시즌을 먼저 읽어요. 못 읽으면 시즌 칸이 비어 있게 표시돼요.
-      }
-    });
-    $('suggestKinds').onclick = suggestAll;
-    $('reloadFrames').onclick = loadFrames;
+    $('kindButtons').innerHTML = Object.entries(C.KINDS)
+      .map(([k, r]) => '<button data-kind="' + k + '">' + esc(r.label) + '</button>').join('');
+    $('kindButtons').onclick = (e) => { const k = e.target.getAttribute('data-kind'); if (k) assign(k); };
+    $('clearKind').onclick = () => assign(null);
     $('colWidth').value = cfg.colWidth;
     $('saveCol').onclick = async () => {
       cfg.colWidth = Number($('colWidth').value) || C.DEFAULTS.colWidth;
@@ -439,7 +312,7 @@
       const id = e.target.getAttribute && e.target.getAttribute('data-zoom');
       if (id) zoomTo(id);
     });
-    await loadFrames();
+    await renderFrames();
   }
 
   init();
