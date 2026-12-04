@@ -46,7 +46,12 @@
     const tall = kids.filter((k) => k.type === 'shape' && k.height > f.height * 0.5 && k.width < f.width * 0.5).length;
     const texts = kids.filter((k) => k.type === 'text' && C.strip(k.content) && !/^&#/.test(C.strip(k.content)))
       .sort((a, b) => ((b.style && b.style.fontSize) || 0) - ((a.style && a.style.fontSize) || 0));
-    const head = f.title || (texts[0] ? C.strip(texts[0].content).replace(/&[^;]+;/g, '').slice(0, 24) : '');
+    // 이름은 시즌 글씨(26WI 등) → 보드 이름 글씨(캐리재촬영·기본 티셔츠·이전 시즌 의류) → 가장 큰 글씨 순으로 골라요.
+    const clean = (t) => C.strip(t.content).replace(/&[^;]+;/g, '').trim();
+    const pick = texts.find((t) => C.parseSeason(clean(t)) && clean(t).length <= 12)
+      || texts.find((t) => /캐리\s*재촬영|기본\s*티셔츠|이전\s*시즌|ACC/i.test(clean(t)))
+      || texts[0];
+    const head = f.title || (pick ? clean(pick).slice(0, 24) : '');
     return { f, head, images, grid: tall >= 5, texts: texts.slice(0, 8).map((t) => C.strip(t.content)) };
   }
 
