@@ -177,6 +177,7 @@
       cfg = await C.getConfig();
       const season = $('auditSeason').value;
       if (!season) { status('착장안 프레임을 먼저 지정해 주세요.'); return; }
+      status(lastIndex ? '착장안 확인 중…' : '시즌 보드 제품 목록 만드는 중… (처음 한 번만 30초~1분)');
       if (!lastIndex) lastIndex = await C.buildIndex(cfg, progress);
       lastResult = await C.audit(cfg, lastIndex, season, progress);
       await renderResults(lastResult);
