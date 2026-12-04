@@ -26,6 +26,7 @@
   const handledAt = new Map(); // 사진 id -> 앱이 마지막으로 처리한 시각
 
   function notify(msg, isError) {
+    if (window.__oshDebug) console.log('[OSH]', msg);
     try {
       (isError ? miro.board.notifications.showError : miro.board.notifications.showInfo)(msg.slice(0, 80));
     } catch (e) { console.log('[별표 도우미]', msg); }
@@ -193,7 +194,7 @@
   }
 
   async function init() {
-    if (window.__oshDebug) setTimeout(() => notify('[디버그] 백그라운드 시작'), 3000);
+    if (window.__oshDebug) { console.log('[OSH] init', location.href); setTimeout(() => notify('[디버그] 백그라운드 시작'), 3000); }
     miro.board.ui.on('icon:click', async () => {
       await miro.board.ui.openPanel({ url: 'panel.html?t=' + Date.now() });
     });
