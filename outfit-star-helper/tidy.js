@@ -248,6 +248,19 @@
     return true;
   }
 
+  // 착장안: 제품명을 사진 바로 아래(30 간격)에 붙여요. 사진 크기를 바꾸면 제품명이 멀리 밀려날 수 있어서요.
+  async function placeCaption(p) {
+    if (!p.caption) return false;
+    const im = await api.getById(p.img.id);
+    const t = await api.getById(p.caption.id);
+    const wantY = im.y + im.height / 2 + 30 + t.height / 2;
+    if (Math.abs(t.y - wantY) < 3 && Math.abs(t.x - im.x) < 3) return false;
+    t.y = wantY;
+    t.x = im.x;
+    await api.sync(t);
+    return true;
+  }
+
   async function regroup(p) {
     const ids = members(p).map((m) => m.id);
     if (ids.length < 2) return false;
@@ -265,12 +278,14 @@
     if (needSize && wouldOverlap(p, prods, opts.box)) { needSize = false; sizeSkipped = true; }
     const needGreen = greenNeedsMove(p);
     const gi = await groupIssue(p);
-    if (!needCap && !needSize && !needGreen && !gi) return sizeSkipped ? { done: [], sizeSkipped } : null;
+    const needPlace = opts.outfit && p.caption && Math.abs(p.caption.y - (p.img.y + p.img.height / 2 + 30 + p.caption.height / 2)) >= 3;
+    if (!needCap && !needSize && !needGreen && !gi && !needPlace) return sizeSkipped ? { done: [], sizeSkipped } : null;
     if (!(await ungroupIfOwn(p))) return { skipped: '다른 제품과 한 그룹' };
     const done = [];
     if (needSize && (await resize(p, opts.box))) done.push('크기');
     if (needGreen && (await moveGreens(p))) done.push('🟢');
     if (needCap && (await formatCaption(p, opts))) done.push('캡션');
+    if (opts.outfit && (await placeCaption(p))) done.push('캡션 위치');
     if (await regroup(p)) done.push('그룹');
     return { done, sizeSkipped };
   }
