@@ -105,7 +105,7 @@
   }
 
   // 프레임 하나를 PDF 한 페이지로 그립니다.
-  async function drawFrame(doc, frame, onProgress, preview) {
+  async function drawFrame(doc, frame, onProgress, preview, textPt) {
     const kids = (await getAll(frame.childrenIds)).filter((k) => k.x != null);
     // 보드의 빈 여백은 빼고, 칸 격자와 내용이 있는 부분만 A4에 꽉 차게 맞춰요.
     let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
@@ -135,12 +135,75 @@
       }
     }
 
-    // 2) 사진 (원본 화질)
+    // 2) 인쇄 글씨 크기를 키울 때: 제품명을 찾아 두 줄까지 꺾고, 그만큼 사진을 살짝 줄여 칸 안에 맞춰요.
     const imgs = kids.filter((k) => k.type === 'image');
+    const texts = kids.filter((k) => k.type === 'text' || k.type === 'sticky_note');
+    const PT = 0.3528; // 1pt = 0.3528mm
+    const capPt = textPt || null;
+    const meas = document.createElement('canvas').getContext('2d');
+    const FONT = '"Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+    const rows = kids.filter((k) => k.type === 'shape' && k.width > frame.width * 0.5).map((r) => [r.y - r.height / 2, r.y + r.height / 2]);
+    const cols = kids.filter((k) => k.type === 'shape' && k.height > frame.height * 0.5).map((c) => [c.x - c.width / 2, c.x + c.width / 2]);
+    const smallest = (list, v) => list.filter((r) => v >= r[0] && v < r[1]).sort((p, q) => (p[1] - p[0]) - (q[1] - q[0]))[0];
+    const isMark = (str) => !str || str.includes('⭐') || str === '이전시즌' || /^[\u{1F7E0}-\u{1F7EB}\u{1F534}-\u{1F535}\u26AA\u26AB]$/u.test(str);
+    const plain = (t) => parseText(t.content).map((l) => l.text).join(' ').trim();
+
+    // 줄 나누기: '_' 뒤나 띄어쓰기에서 먼저 꺾고, 안 되면 글자 단위로 꺾어요.
+    function wrap(text, fontMm, bold, maxMm) {
+      // 아주 작은 크기는 브라우저가 정확히 재지 못해서, 100배로 재고 나눠요.
+      meas.font = (bold ? '700 ' : '400 ') + (fontMm * 100) + 'px ' + FONT;
+      const W = (q) => meas.measureText(q).width / 100;
+      if (W(text) <= maxMm) return [text];
+      let best = -1;
+      for (let i = 1; i < text.length; i++) {
+        if (W(text.slice(0, i)) > maxMm) break;
+        if (text[i - 1] === '_' || text[i - 1] === ' ' || text[i] === '_') best = i;
+      }
+      let cut = best;
+      if (cut < 1) { cut = 1; while (cut < text.length && W(text.slice(0, cut + 1)) <= maxMm) cut++; }
+      return [text.slice(0, cut).trim(), ...wrap(text.slice(cut).trim(), fontMm, bold, maxMm)];
+    }
+
+    const layout = new Map(); // 사진 id -> { box, scale } , 글씨 id -> 처리 방법
+    const capDraw = [];        // 크게 그릴 제품명
+    const handledText = new Set();
+    for (const im of imgs) {
+      const box = [X(im.x - im.width / 2), Y(im.y - im.height / 2), im.width * s, im.height * s];
+      layout.set(im.id, { box, ratio: 1, ox: box[0] + box[2] / 2, top: box[1] });
+      if (!capPt) continue;
+      // 이 사진의 제품명: 같은 그룹 또는 사진 바로 아래의 글씨
+      const bottom = im.y + im.height / 2;
+      const cands = texts.filter((t) => !isMark(plain(t)) && (im.groupId ? t.groupId === im.groupId : true) &&
+        Math.abs(t.x - im.x) < Math.max(im.width * 0.6, 200) && t.y > bottom - 30 && t.y < bottom + 250).sort((p, q) => p.y - q.y);
+      const cap = cands[0];
+      if (!cap) continue;
+      const row = smallest(rows, im.y), col = smallest(cols, im.x);
+      const cellBottom = row ? Y(row[1]) : box[1] + box[3] + 300 * s;
+      const cellW = col ? (col[1] - col[0]) * s : 600 * s;
+      const lines = parseText(cap.content);
+      const bold = lines.some((l) => l.bold);
+      const text = lines.map((l) => l.text).join(' ');
+      let pt = capPt, wl;
+      for (;;) {
+        wl = wrap(text, pt * PT, bold, cellW * 0.94);
+        if (wl.length <= 2 || pt <= 5) break;
+        pt -= 0.5;
+      }
+      const fmm = pt * PT, lh = fmm * 1.2, gap = 0.4, capH = lh * wl.length;
+      const maxImgH = cellBottom - 0.5 - box[1] - gap - capH;
+      const ratio = Math.max(0.5, Math.min(1, maxImgH / box[3]));
+      const L = layout.get(im.id);
+      L.ratio = ratio;
+      L.box = [L.ox - box[2] * ratio / 2, box[1], box[2] * ratio, box[3] * ratio];
+      capDraw.push({ lines: wl, fmm, lh, bold, color: (cap.style && cap.style.color) || '#1a1a1a', cx: L.ox, top: box[1] + box[3] * ratio + gap });
+      handledText.add(cap.id);
+    }
+
+    // 3) 사진 (원본 화질)
     let done = 0;
     const placed = [];
     for (const im of imgs) {
-      const box = [X(im.x - im.width / 2), Y(im.y - im.height / 2), im.width * s, im.height * s];
+      const box = layout.get(im.id).box;
       try {
         let raw;
         try { raw = await originalOf(im); } catch (e) { raw = await im.getDataUrl('preview'); }
@@ -152,36 +215,65 @@
       done++;
       if (onProgress) onProgress(done, imgs.length);
     }
+
+    // 사진이 줄어들었으면, 사진 위의 표시(⭐·🟢·이전시즌·컬러 태그)도 같은 비율로 따라 옮겨요.
+    const follow = (t) => {
+      for (const im of imgs) {
+        const L = layout.get(im.id);
+        if (L.ratio === 1) continue;
+        const l = im.x - im.width / 2 - 80, r = im.x + im.width / 2 + 80, tp = im.y - im.height / 2 - 80, bt = im.y + im.height / 2;
+        if (t.x >= l && t.x <= r && t.y >= tp && t.y <= bt) {
+          return { x: L.ox + (X(t.x) - L.ox) * L.ratio, y: L.top + (Y(t.y) - L.top) * L.ratio };
+        }
+      }
+      return null;
+    };
+
+    // 4) 글씨를 300dpi 투명 그림으로 그려서 위에 겹치기
     let textLayer = null;
-    const texts = kids.filter((k) => k.type === 'text' || k.type === 'sticky_note');
     if (texts.length) {
       const cw = Math.round(PAGE.w * MM2PX), ch = Math.round(PAGE.h * MM2PX);
       const cv = document.createElement('canvas');
       cv.width = cw; cv.height = ch;
       const g = cv.getContext('2d');
       const px = (mm) => mm * MM2PX;
+      g.textBaseline = 'middle';
       for (const t of texts) {
+        if (handledText.has(t.id)) continue;
         const st = t.style || {};
         const lines = parseText(t.content);
         if (!lines.length) continue;
-        const fs = px((st.fontSize || 14) * s);
+        let fsMm = (st.fontSize || 14) * s;
+        // 인쇄 글씨를 키울 때는 컬러 태그 같은 다른 글씨도 너무 작지 않게 해요.
+        if (capPt && !isMark(lines.map((l) => l.text).join(' ').trim())) fsMm = Math.max(fsMm, capPt * PT * 0.85);
+        else if (capPt) fsMm = Math.max(fsMm, capPt * PT * 1.1);
+        const fs = px(fsMm);
         const lh = fs * 1.25;
         const boxW = px((t.width || 0) * s);
-        const cx = px(X(t.x)), cy = px(Y(t.y));
+        const pos = follow(t);
+        const cx = px(pos ? pos.x : X(t.x)), cy = px(pos ? pos.y : Y(t.y));
         const align = st.textAlign || 'left';
         const top = cy - (lh * lines.length) / 2;
         lines.forEach((ln, i) => {
-          g.font = (ln.bold ? '700 ' : '400 ') + fs + 'px "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+          g.font = (ln.bold ? '700 ' : '400 ') + fs + 'px ' + FONT;
           const tw = g.measureText(ln.text).width;
           let x;
-          if (align === 'center') x = cx - tw / 2;
+          if (align === 'center' || capPt) x = cx - tw / 2;
           else if (align === 'right') x = cx + boxW / 2 - tw;
           else x = cx - boxW / 2;
           const y = top + i * lh;
           if (ln.bg) { g.fillStyle = ln.bg; g.fillRect(x - fs * 0.1, y + lh * 0.05, tw + fs * 0.2, lh * 0.95); }
           g.fillStyle = ln.color || st.color || '#1a1a1a';
-          g.textBaseline = 'middle';
           g.fillText(ln.text, x, y + lh / 2);
+        });
+      }
+      for (const c of capDraw) {
+        const fs = px(c.fmm), lh = px(c.lh);
+        g.font = (c.bold ? '700 ' : '400 ') + fs + 'px ' + FONT;
+        g.fillStyle = c.color;
+        c.lines.forEach((ln, i) => {
+          const tw = g.measureText(ln).width;
+          g.fillText(ln, px(c.cx) - tw / 2, px(c.top) + i * lh + lh / 2);
         });
       }
       doc.addImage(cv.toDataURL('image/png'), 'PNG', 0, 0, PAGE.w, PAGE.h, undefined, 'FAST');
@@ -211,7 +303,7 @@
     let previewUrl = null;
     for (let i = 0; i < frames.length; i++) {
       if (i > 0) doc.addPage('a4', 'portrait');
-      const pv = await drawFrame(doc, frames[i], (d, t) => onProgress && onProgress(i + 1, frames.length, d, t), i === 0 && opts && opts.preview);
+      const pv = await drawFrame(doc, frames[i], (d, t) => onProgress && onProgress(i + 1, frames.length, d, t), i === 0 && opts && opts.preview, opts && opts.textPt);
       if (pv) previewUrl = pv;
     }
     const blob = doc.output('blob');
