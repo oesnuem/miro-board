@@ -74,17 +74,24 @@
 
   // 원본 사진을 가져와요. 미로 요청 한도에 걸리면 잠깐 기다렸다 다시 시도해요.
   async function originalOf(im) {
+    let last;
     for (let k = 0; k < 6; k++) {
       try { return await im.getDataUrl('original'); } catch (e) {
+        last = e;
+        // 요청 한도면 15초, 그 밖의 일시적인 오류면 3초 기다렸다가 다시 시도해요. (일반 오류는 3번까지)
         if (/rate limit/i.test((e && e.message) || '')) { await C.sleep(15000); continue; }
-        throw e;
+        if (k >= 2) break;
+        await C.sleep(3000);
       }
     }
-    throw new Error('요청 한도');
+    throw last || new Error('원본을 받지 못했어요');
   }
 
+  // 이번 PDF에서 사진을 원본 화질로 넣었는지 세어 둬요. (패널에 결과로 보여 줘요)
+  let STATS = { orig: 0, low: 0, minPx: Infinity };
+
   // 원본이 인쇄 크기보다 훨씬 크면 파일이 너무 커져서, 인쇄 크기 기준 450dpi로 맞춰 줄여요. (눈으로는 원본과 차이가 없어요)
-  const PRINT_DPI = 450;
+  const PRINT_DPI = 600;
   async function fitForPrint(dataUrl, wMm, hMm, crop) {
     const im = await loadImage(dataUrl);
     const c = crop || { sx: 0, sy: 0, sw: im.naturalWidth, sh: im.naturalHeight };
@@ -93,13 +100,25 @@
     if (full && im.naturalWidth <= tw * 1.2) return { data: dataUrl, im };
     // 원본보다 크게 늘리지는 않아요 (늘려도 화질이 좋아지지 않아요)
     if (c.sw < tw) { th = Math.round(th * c.sw / tw); tw = Math.round(c.sw); }
+    // 한 번에 크게 줄이면 흐려져서, 반씩 여러 번 나눠 줄여요.
+    let src = im, sx = c.sx, sy = c.sy, sw = c.sw, sh = c.sh;
+    while (sw / 2 > tw * 1.05) {
+      const w2 = Math.round(sw / 2), h2 = Math.round(sh / 2);
+      const t = document.createElement('canvas');
+      t.width = w2; t.height = h2;
+      const tg = t.getContext('2d');
+      tg.fillStyle = '#fff'; tg.fillRect(0, 0, w2, h2);
+      tg.imageSmoothingQuality = 'high';
+      tg.drawImage(src, sx, sy, sw, sh, 0, 0, w2, h2);
+      src = t; sx = 0; sy = 0; sw = w2; sh = h2;
+    }
     const cv = document.createElement('canvas');
     cv.width = tw; cv.height = th;
     const g = cv.getContext('2d');
     g.fillStyle = '#fff'; g.fillRect(0, 0, tw, th);
     g.imageSmoothingQuality = 'high';
-    g.drawImage(im, c.sx, c.sy, c.sw, c.sh, 0, 0, tw, th);
-    return { data: cv.toDataURL('image/jpeg', 0.92), im: cv };
+    g.drawImage(src, sx, sy, sw, sh, 0, 0, tw, th);
+    return { data: cv.toDataURL('image/jpeg', 0.95), im: cv };
   }
 
   // 사진 둘레의 흰 여백을 찾아요. 확대할 때 이 여백을 잘라내서 제품이 더 크게 보이게 해요.
@@ -130,7 +149,10 @@
   }
 
   async function rawOf(im) {
-    try { return await originalOf(im); } catch (e) { return await im.getDataUrl('preview'); }
+    try { const d = await originalOf(im); STATS.orig++; return d; } catch (e) {
+      STATS.low++;
+      return await im.getDataUrl('preview');
+    }
   }
 
   async function getAll(ids) {
@@ -265,6 +287,8 @@
       try {
         const raw = L.raw || await rawOf(im);
         const fit = await fitForPrint(raw, box[2], box[3], L.crop);
+        // 실제로 종이에 찍히는 해상도(dpi) 중 가장 낮은 값을 기록해요.
+        STATS.minPx = Math.min(STATS.minPx, Math.round((fit.im.naturalWidth || fit.im.width) / (box[2] / 25.4)));
         const fmt = /^data:image\/png/i.test(fit.data) ? 'PNG' : 'JPEG';
         doc.addImage(fit.data, fmt, box[0], box[1], box[2], box[3], undefined, 'FAST');
         placed.push({ box, im: fit.im });
@@ -361,6 +385,7 @@
   // 프레임들을 왼쪽 → 오른쪽 순서로 한 장씩 그려서 PDF 파일로 내려받습니다.
   async function makePdf(frames, fileName, onProgress, opts) {
     const JsPDF = await loadJsPDF();
+    STATS = { orig: 0, low: 0, minPx: Infinity };
     try { await document.fonts.load('700 40px "Noto Sans KR"'); } catch (e) { /* 기본 글꼴 사용 */ }
     const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
     frames = [...frames].sort((a, b) => (a.x - a.width / 2) - (b.x - b.width / 2) || (a.y - b.y));
@@ -373,12 +398,12 @@
     const blob = doc.output('blob');
     const url = URL.createObjectURL(blob);
     // 내려받기를 시도하고, 막혀 있으면 새 창에서 열 수 있게 링크를 돌려줘요.
-    if (opts && opts.noDownload) return { url, size: blob.size, pages: frames.length, blob, previewUrl };
+    if (opts && opts.noDownload) return { url, size: blob.size, pages: frames.length, blob, previewUrl, stats: STATS };
     try {
       const a = document.createElement('a');
       a.href = url; a.download = fileName; document.body.appendChild(a); a.click(); a.remove();
     } catch (e) { /* 링크로 대신 */ }
-    return { url, size: blob.size, pages: frames.length };
+    return { url, size: blob.size, pages: frames.length, stats: STATS };
   }
 
   global.OutfitPdf = { makePdf };

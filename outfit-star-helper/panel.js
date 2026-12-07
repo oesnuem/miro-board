@@ -187,7 +187,9 @@
       }, { textPt, zoomPhoto });
       st.innerHTML = 'PDF ' + r.pages + '쪽을 만들었어요 (' + (r.size / 1048576).toFixed(1) + 'MB). 내려받기가 시작되지 않으면 ' +
         '<a href="' + r.url + '" download="' + esc(fileName) + '" target="_blank">여기를 눌러 저장</a>하거나 ' +
-        '<a href="#" id="pdfOpen">새 창에서 열기</a>를 눌러 주세요.';
+        '<a href="#" id="pdfOpen">새 창에서 열기</a>를 눌러 주세요.' +
+        (r.stats ? '<br>사진 화질: 원본 ' + r.stats.orig + '장' + (r.stats.low ? ', <b style="color:#c00">원본을 못 받아 저화질로 넣은 사진 ' + r.stats.low + '장</b> (잠시 뒤 다시 만들어 주세요)' : '') +
+          (isFinite(r.stats.minPx) ? ' · 인쇄 해상도 최소 ' + r.stats.minPx + 'dpi' : '') : '');
       const op = document.getElementById('pdfOpen');
       if (op) op.onclick = (ev) => { ev.preventDefault(); window.open(r.url, '_blank'); };
     } catch (e) {
