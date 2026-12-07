@@ -34,6 +34,8 @@
     for (const ch of s) w += /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3\u4e00-\u9fff]/.test(ch) ? fs * 0.75 : fs * 0.58;
     return Math.ceil(w + fs * 0.8);
   }
+  // 제품명은 굵게(<strong>) 써요. 일부만 굵거나 전혀 안 굵으면 고쳐요.
+  const isBold = (t) => { const c = t.content || ''; return /<(strong|b)\b/i.test(c) && strip(c.replace(/<(strong|b)\b[^>]*>[\s\S]*?<\/\1>/gi, '')) === ''; };
   const isWrapped = (t) => t.height > ((t.style && t.style.fontSize) || CAPTION_SIZE) * 2;
 
   const center = (it) => ({ x: it.x, y: it.y });
@@ -132,6 +134,7 @@
     const name = strip(t.content);
     const out = [];
     if (st.fontFamily !== CAPTION_FONT) out.push('글꼴');
+    if (!isBold(t)) out.push('굵게');
     // 착장안에서는 긴 제품명을 한 줄로 두려고 글씨를 36보다 작게 줄일 수 있어요. 그건 문제로 보지 않아요.
     const fs = Math.round(st.fontSize || 0);
     if (fs !== CAPTION_SIZE && !(opts && opts.maxCaptionW && fs < CAPTION_SIZE && fs >= 16)) out.push('글씨 크기');
@@ -252,6 +255,7 @@
     const t = await api.getById(p.caption.id);
     const name = strip(t.content);
     let width = Math.max(t.width, isWrapped(t) || Math.round(t.style.fontSize) !== CAPTION_SIZE ? estimateWidth(name, CAPTION_SIZE) : 0);
+    if (!isBold(t)) t.content = '<p><strong>' + name.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</strong></p>';
     t.style.fontFamily = CAPTION_FONT;
     t.style.fontSize = CAPTION_SIZE;
     t.style.textAlign = 'center';
