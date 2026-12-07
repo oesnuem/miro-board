@@ -518,6 +518,7 @@
   }
 
   // 붙여 넣은 사진(그룹이면 그룹 전체 = 사진 + 캡션 + 태그)을 사진이 놓인 칸의 정가운데로 옮깁니다.
+  // 글씨 상자(제품명·태그·🟢)가 칸보다 넓어서 그룹이 칸 밖으로 나가면, 글씨 상자 너비를 줄이거나 안쪽으로 당겨 칸 안에 넣어요.
   async function snapToCell(img, cfg) {
     if (!img.parentId || img.relativeTo !== 'parent_top_left') return false;
     const frame = await api.getById(img.parentId);
@@ -529,24 +530,57 @@
       group = await api.getById(img.groupId);
       members = (await api.groupItems(group)).filter((m) => m.x != null);
     }
-    const l = Math.min(...members.map((m) => m.x - (m.width || 0) / 2));
-    const r = Math.max(...members.map((m) => m.x + (m.width || 0) / 2));
-    const t = Math.min(...members.map((m) => m.y - (m.height || 0) / 2));
-    const b = Math.max(...members.map((m) => m.y + (m.height || 0) / 2));
     // 겹쳐 깔린 도형(머리글 칸 등)이 있어도 사진이 들어 있는 가장 작은 칸을 고릅니다.
     const smallest = (list, v) => list.filter((c) => v >= c[0] && v < c[1]).sort((a, b) => (a[1] - a[0]) - (b[1] - b[0]))[0];
     const col = smallest(grid.cols, img.x);
     const row = smallest(grid.rows, img.y);
     if (!col) return false;
-    const dx = (col[0] + col[1]) / 2 - (l + r) / 2;
-    const dy = row ? (row[0] + row[1]) / 2 - (t + b) / 2 : 0;
-    if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return false;
-    // 그룹째 옮길 수 없어서 잠시 풀고, 같은 만큼 옮긴 뒤 다시 묶습니다.
+    const M = 10; // 칸 테두리와 띄울 여백
+    const L = col[0] + M, R = col[1] - M, maxW = R - L;
+    const isText = (m) => m.type === 'text';
+    const bbox = (ms) => ({
+      l: Math.min(...ms.map((m) => m.x - (m.width || 0) / 2)), r: Math.max(...ms.map((m) => m.x + (m.width || 0) / 2)),
+      t: Math.min(...ms.map((m) => m.y - (m.height || 0) / 2)), b: Math.max(...ms.map((m) => m.y + (m.height || 0) / 2)),
+    });
+    const tooWide = members.some((m) => isText(m) && m.width > maxW + 1);
+    let bb = bbox(members);
+    let dx = (col[0] + col[1]) / 2 - (bb.l + bb.r) / 2;
+    let dy = row ? (row[0] + row[1]) / 2 - (bb.t + bb.b) / 2 : 0;
+    const sticksOut = bb.r - bb.l > maxW + 1;
+    if (!tooWide && !sticksOut && Math.abs(dx) < 2 && Math.abs(dy) < 2) return false;
+
+    // 그룹째 옮길 수 없어서 잠시 풀고, 고친 뒤 다시 묶습니다.
     if (group) await api.ungroup(group);
-    for (const m0 of members) {
-      const m = await api.getById(m0.id);
-      m.x += dx; m.y += dy;
+    let cur = await getItems(members.map((m) => m.id));
+    // 글씨 상자 너비 바꾸기 (위쪽 가장자리는 그대로 두어 사진과 겹치지 않게)
+    const setWidth = async (m, w) => {
+      const top = m.y - m.height / 2;
+      m.width = Math.max(10, Math.round(w));
       await api.sync(m);
+      const chk = await api.getById(m.id);
+      chk.y = top + chk.height / 2;
+      await api.sync(chk);
+      return chk;
+    };
+    // 1) 칸보다 넓은 글씨 상자는 칸 너비로 (긴 제품명은 두 줄이 돼요)
+    for (let i = 0; i < cur.length; i++) if (isText(cur[i]) && cur[i].width > maxW + 1) cur[i] = await setWidth(cur[i], maxW);
+    // 2) 사진 기준으로 가운데 맞추기
+    bb = bbox(cur);
+    const imgNow = cur.find((m) => m.id === img.id) || img;
+    dx = (col[0] + col[1]) / 2 - (bb.r - bb.l <= maxW ? (bb.l + bb.r) / 2 : imgNow.x);
+    dy = row ? (row[0] + row[1]) / 2 - (bb.t + bb.b) / 2 : 0;
+    for (const m of cur) { m.x += dx; m.y += dy; await api.sync(m); }
+    // 3) 그래도 칸 밖으로 나간 글씨 상자는 안쪽으로 당기고, 안 되면 너비를 줄여요.
+    for (let i = 0; i < cur.length; i++) {
+      const m = cur[i];
+      if (!isText(m)) continue;
+      const over = Math.max(0, (m.x + m.width / 2) - R) - Math.max(0, L - (m.x - m.width / 2));
+      if (Math.abs(over) < 1) continue;
+      const fs = (m.style && m.style.fontSize) || 36;
+      const slack = (m.width - fs * 1.6) / 2; // 글자 하나 들어갈 만큼은 남겨요
+      if (slack > Math.abs(over)) {
+        cur[i] = await setWidth(m, m.width - 2 * Math.abs(over)); // 가운데는 그대로 두고 양쪽을 줄여요
+      } else { m.x -= over; await api.sync(m); }
     }
     if (group && members.length > 1) await api.group(await getItems(members.map((m) => m.id)));
     return true;
