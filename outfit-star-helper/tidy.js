@@ -41,7 +41,8 @@
   //  1) 이미 사진과 같은 그룹에 있는 요소는 그 사진 것으로 봅니다. (사람이 묶어 둔 걸 존중)
   //  2) 그룹에 안 들어간 요소만 위치로 판단합니다.
   //     🟢 = 사진 왼쪽 위 / 사진 안쪽 글씨 = 컬러 주의 태그 / 사진 바로 아래 글씨 = 제품명
-  async function collectProducts(frame) {
+  async function collectProducts(frame, opts) {
+    opts = opts || {};
     const kids = (await getAll(frame.childrenIds)).filter((k) => k.x != null || k.type === 'group');
     const imgs = kids.filter((k) => k.type === 'image');
     const prods = new Map(imgs.map((im) => [im.id, { img: im, caption: null, tags: [], greens: [], owned: new Set() }]));
@@ -76,6 +77,8 @@
     for (const t of texts) {
       const s = strip(t.content);
       if (t.type === 'text' && !s) continue;
+      // 착장안에서는 ⭐·이전시즌 표시를 제품 묶음에 넣지 않아요. (검수가 따로 관리해요)
+      if (opts.outfit && (s.includes('⭐') || s === '이전시즌')) continue;
       const own = owner.get(t.id);
       if (own) { const im = prods.get(own) && prods.get(own).img; if (im) push(own, t, kindOf(t, im)); continue; }
       if (t.groupId) continue; // 사진 없는 그룹(메모 묶음 등)에 든 글씨는 건드리지 않음
@@ -121,7 +124,7 @@
 
   function members(p) { return [p.img, p.caption, ...p.greens, ...p.tags].filter(Boolean); }
 
-  function captionIssues(p) {
+  function captionIssues(p, opts) {
     const t = p.caption;
     if (!t) return ['캡션 없음'];
     const st = t.style || {};
@@ -131,7 +134,7 @@
     if (Math.round(st.fontSize || 0) !== CAPTION_SIZE) out.push('글씨 크기');
     if (st.textAlign !== 'center') out.push('정렬');
     if (Math.abs(t.x - p.img.x) > 3) out.push('가운데 위치');
-    if (isWrapped(t)) out.push('줄바꿈');
+    if (isWrapped(t) && !(opts && opts.maxCaptionW)) out.push('줄바꿈');
     return out;
   }
 
@@ -218,9 +221,9 @@
     return true;
   }
 
-  async function formatCaption(p) {
+  async function formatCaption(p, opts) {
     if (!p.caption) return false;
-    if (!captionIssues(p).length) return false;
+    if (!captionIssues(p, opts).length) return false;
     const im = await api.getById(p.img.id);
     const t = await api.getById(p.caption.id);
     const name = strip(t.content);
@@ -228,11 +231,13 @@
     t.style.fontFamily = CAPTION_FONT;
     t.style.fontSize = CAPTION_SIZE;
     t.style.textAlign = 'center';
+    // 착장안에서는 칸 밖으로 넘치지 않게 칸 너비까지만 넓히고, 긴 이름은 두 줄로 둬요.
+    if (opts && opts.maxCaptionW) width = Math.min(width, opts.maxCaptionW);
     t.width = width;
     t.x = im.x;
     await api.sync(t);
     // 그래도 두 줄이면 넓혀서 다시 시도
-    for (let k = 0; k < 3; k++) {
+    for (let k = 0; k < (opts && opts.maxCaptionW ? 0 : 3); k++) {
       const chk = await api.getById(t.id);
       if (chk.height <= CAPTION_SIZE * 2) break;
       width = Math.round(width * 1.3);
@@ -254,7 +259,7 @@
   }
 
   async function tidyProduct(p, opts, prods) {
-    const needCap = captionIssues(p).filter((x) => x !== '캡션 없음').length > 0;
+    const needCap = captionIssues(p, opts).filter((x) => x !== '캡션 없음').length > 0;
     let needSize = needsFit(p.img, opts.box);
     let sizeSkipped = false;
     if (needSize && wouldOverlap(p, prods, opts.box)) { needSize = false; sizeSkipped = true; }
@@ -265,14 +270,14 @@
     const done = [];
     if (needSize && (await resize(p, opts.box))) done.push('크기');
     if (needGreen && (await moveGreens(p))) done.push('🟢');
-    if (needCap && (await formatCaption(p))) done.push('캡션');
+    if (needCap && (await formatCaption(p, opts))) done.push('캡션');
     if (await regroup(p)) done.push('그룹');
     return { done, sizeSkipped };
   }
 
   async function tidy(frame, opts, onProgress) {
     opts = opts || {};
-    const prods = await collectProducts(frame);
+    const prods = await collectProducts(frame, opts);
     const targets = opts.onlyIds ? prods.filter((p) => members(p).some((m) => opts.onlyIds.has(m.id))) : prods;
     const out = { total: targets.length, changed: 0, skipped: [], noCaption: [], sizeSkipped: [], box: opts.box || null };
     let k = 0;

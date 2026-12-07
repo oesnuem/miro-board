@@ -57,19 +57,44 @@
   }
   const isMine = (it) => !me.id || it.createdBy === me.id || it.modifiedBy === me.id;
 
+  // 착장안에 넣은 제품을 시즌 보드와 같은 규격으로 맞춰요: 사진 틀(기본 540×640), 제품명 Noto Sans 36 가운데 정렬, 🟢 오른쪽 위, 한 그룹.
+  // 제품명은 칸 밖으로 넘치지 않게 칸 너비까지만 넓히고, 긴 이름은 두 줄로 둬요.
+  async function fitOutfit(cfg, imgs) {
+    if (!window.OutfitTidy) return 0;
+    const byFrame = new Map();
+    for (const im of imgs) {
+      if (!byFrame.has(im.parentId)) byFrame.set(im.parentId, new Set());
+      byFrame.get(im.parentId).add(im.id);
+    }
+    let changed = 0;
+    for (const [fid, set] of byFrame) {
+      try {
+        const f = await C.api.getById(fid);
+        const r = await window.OutfitTidy.tidy(f, { onlyIds: set, box: cfg.productBox, outfit: true, maxCaptionW: Math.round((cfg.colWidth || 635) * 0.96) });
+        changed += r.changed;
+      } catch (e) { console.error(e); }
+      set.forEach((id) => handledAt.set(id, Date.now()));
+    }
+    return changed;
+  }
+
   async function handleSeason(cfg, season, imgs) {
     if (!season) {
       notify('이 착장안 프레임에 시즌이 지정되지 않았어요. 패널에서 시즌을 지정해 주세요.', true);
       return;
     }
-    // 붙여 넣은 제품을 칸 가운데로 먼저 옮기고 나서 표시를 답니다.
-    let snapped = 0;
-    if (cfg.snapToCell) {
+    // 붙여 넣은 제품을 칸 가운데로 먼저 옮기고, 사진·제품명 크기를 규격에 맞춘 뒤, 다시 가운데로 맞추고 표시를 답니다.
+    let snapped = 0, sized = 0;
+    const snapAll = async () => {
+      if (!cfg.snapToCell) return;
       for (const img of imgs) {
         try { if (await C.snapToCell(await C.api.getById(img.id), cfg)) snapped++; } catch (e) { console.error(e); }
         handledAt.set(img.id, Date.now());
       }
-    }
+    };
+    await snapAll();
+    sized = await fitOutfit(cfg, imgs);
+    if (sized) { snapped = 0; await snapAll(); }
     imgs.forEach((i) => handledAt.set(i.id, Date.now()));
     if (!index && !indexing) notify('처음이라 시즌 보드 제품 목록을 만드는 중이에요. 2~3분 뒤 별표·태그가 달려요.');
     const idx = await ensureIndex(cfg);
@@ -91,11 +116,13 @@
     }
 
     const parts = [];
+    if (sized) parts.push('크기 맞춤 ' + sized + '개');
     if (snapped) parts.push('칸 맞춤 ' + snapped + '개');
     if (caps) parts.push('제품명 ' + caps + '개');
     if (stars) parts.push('별표 ' + stars + '개');
     if (tags) parts.push('이전시즌 태그 ' + tags + '개');
-    if (parts.length) notify('[' + season + '] ' + parts.join(', ') + '를 달았어요.');
+    imgs.forEach((i) => handledAt.set(i.id, Date.now()));
+    if (parts.length) notify('[' + season + '] ' + parts.join(', ') + '를 처리했어요.');
 
     const dups = res.duplicateStars.filter((d) => fps.has(d.first.fp));
     if (dups.length) {
@@ -192,7 +219,8 @@
       for (const it of items) {
         if (!isMine(it)) continue;
         const fc = cfg.frames[it.parentId];
-        if (!fc || (fc.kind !== 'clothes' && fc.kind !== 'acc')) continue;
+        // NEW 시즌 의류·ACC뿐 아니라 기존 ACC·캐리재촬영·이전시즌 의류 보드도 같은 규격으로 정리해요.
+        if (!fc || !['clothes', 'acc', 'exclude', 'carry', 'prev'].includes(fc.kind)) continue;
         if (!byFrame.has(it.parentId)) byFrame.set(it.parentId, new Set());
         byFrame.get(it.parentId).add(it.id);
       }
