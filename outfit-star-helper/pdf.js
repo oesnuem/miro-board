@@ -183,10 +183,11 @@
       const lines = parseText(cap.content);
       const bold = lines.some((l) => l.bold);
       const text = lines.map((l) => l.text).join(' ');
+      // 글씨 크기는 모든 제품이 같게 두고, 긴 이름만 세 줄까지 꺾어요. (그래도 넘치면 그때만 조금 줄여요)
       let pt = capPt, wl;
       for (;;) {
         wl = wrap(text, pt * PT, bold, cellW * 0.94);
-        if (wl.length <= 2 || pt <= 5) break;
+        if (wl.length <= 3 || pt <= 5) break;
         pt -= 0.5;
       }
       const fmm = pt * PT, lh = fmm * 1.2, gap = 0.4, capH = lh * wl.length;
@@ -223,7 +224,7 @@
         if (L.ratio === 1) continue;
         const l = im.x - im.width / 2 - 80, r = im.x + im.width / 2 + 80, tp = im.y - im.height / 2 - 80, bt = im.y + im.height / 2;
         if (t.x >= l && t.x <= r && t.y >= tp && t.y <= bt) {
-          return { x: L.ox + (X(t.x) - L.ox) * L.ratio, y: L.top + (Y(t.y) - L.top) * L.ratio };
+          return { x: L.ox + (X(t.x) - L.ox) * L.ratio, y: L.top + (Y(t.y) - L.top) * L.ratio, bottom: L.top + L.box[3] };
         }
       }
       return null;
@@ -245,7 +246,7 @@
         if (!lines.length) continue;
         let fsMm = (st.fontSize || 14) * s;
         // 인쇄 글씨를 키울 때는 컬러 태그 같은 다른 글씨도 너무 작지 않게 해요.
-        if (capPt && !isMark(lines.map((l) => l.text).join(' ').trim())) fsMm = Math.max(fsMm, capPt * PT * 0.85);
+        if (capPt && !isMark(lines.map((l) => l.text).join(' ').trim())) fsMm = Math.max(fsMm, capPt * PT * 0.75);
         else if (capPt) fsMm = Math.max(fsMm, capPt * PT * 1.1);
         const fs = px(fsMm);
         const lh = fs * 1.25;
@@ -253,7 +254,13 @@
         const pos = follow(t);
         const cx = px(pos ? pos.x : X(t.x)), cy = px(pos ? pos.y : Y(t.y));
         const align = st.textAlign || 'left';
-        const top = cy - (lh * lines.length) / 2;
+        let top = cy - (lh * lines.length) / 2;
+        // 사진 안의 태그가 커져서 사진 아래 제품명과 겹치지 않게, 사진 밖으로 나가면 위로 올려요.
+        const imgBottom = pos ? pos.bottom : (() => { const im = imgs.find((q) => Math.abs(q.x - t.x) < q.width / 2 && t.y > q.y - q.height / 2 && t.y < q.y + q.height / 2); return im ? layout.get(im.id).box[1] + layout.get(im.id).box[3] : null; })();
+        if (capPt && imgBottom != null && !isMark(lines.map((l) => l.text).join(' ').trim())) {
+          const over = top + lh * lines.length - px(imgBottom - 0.3);
+          if (over > 0) top -= over;
+        }
         lines.forEach((ln, i) => {
           g.font = (ln.bold ? '700 ' : '400 ') + fs + 'px ' + FONT;
           const tw = g.measureText(ln.text).width;
