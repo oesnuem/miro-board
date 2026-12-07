@@ -80,8 +80,8 @@
     for (const t of texts) {
       const s = strip(t.content);
       if (t.type === 'text' && !s) continue;
-      // 착장안에서는 ⭐·이전시즌 표시를 제품 묶음에 넣지 않아요. (검수가 따로 관리해요)
-      if (opts.outfit && (s.includes('⭐') || s === '이전시즌')) continue;
+      // 착장안에서 ⭐는 제품 묶음에 넣지 않아요(검수가 따로 관리해요). 이전시즌 태그는 묶음에 넣어 사진과 같이 움직여요.
+      if (opts.outfit && s.includes('⭐')) continue;
       const own = owner.get(t.id);
       if (own) { const im = prods.get(own) && prods.get(own).img; if (im) push(own, t, kindOf(t, im)); continue; }
       if (t.groupId) continue; // 사진 없는 그룹(메모 묶음 등)에 든 글씨는 건드리지 않음

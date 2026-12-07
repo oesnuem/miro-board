@@ -456,6 +456,24 @@
     return t;
   }
 
+  // 새로 단 요소를 사진의 묶음(그룹)에 넣어, 사진을 옮기면 같이 따라가게 해요.
+  async function joinGroup(img, item) {
+    try {
+      const im = await api.getById(img.id);
+      if (im.groupId) {
+        const g = await api.getById(im.groupId);
+        const members = await api.groupItems(g);
+        // 다른 제품 사진까지 묶인 그룹이면 건드리지 않아요.
+        if (members.some((m) => m.type === 'image' && m.id !== im.id)) return false;
+        await api.ungroup(g);
+        await api.group(await getItems([...members.map((m) => m.id), item.id]));
+      } else {
+        await api.group(await getItems([im.id, item.id]));
+      }
+      return true;
+    } catch (e) { return false; }
+  }
+
   async function addPrevTag(o) {
     const r = o.r;
     const fs = Math.max(36, Math.round(r.w * 0.11));
@@ -467,6 +485,7 @@
       style: { fontSize: fs, textAlign: 'center', color: PREV_TAG_COLOR, fontFamily: 'noto_sans' },
     });
     await attachToFrame(t, o.item);
+    await joinGroup(o.item, t); // 이전시즌 태그는 사진과 묶어서 같이 움직여요
     return t;
   }
 
@@ -612,6 +631,6 @@
     KINDS, ROLES, DEFAULTS, STAR_CHAR, PREV_TAG_PLAIN, SEASONS,
     strip, api, sleep, parseSeason, seasonOrder, getConfig, saveConfig, outfitSeasons, detectSeason,
     fingerprint, buildIndex, pmap, classify, scanOutfits, audit, nameOf,
-    hasStar, hasTag, hasCaption, addStar, addPrevTag, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
+    hasStar, hasTag, hasCaption, addStar, addPrevTag, joinGroup, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
   };
 })(window);
