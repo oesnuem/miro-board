@@ -154,13 +154,14 @@
       meas.font = (bold ? '700 ' : '400 ') + (fontMm * 100) + 'px ' + FONT;
       const W = (q) => meas.measureText(q).width / 100;
       if (W(text) <= maxMm) return [text];
-      let best = -1;
-      for (let i = 1; i < text.length; i++) {
-        if (W(text.slice(0, i)) > maxMm) break;
-        if (text[i - 1] === '_' || text[i - 1] === ' ' || text[i] === '_') best = i;
+      // '_'나 띄어쓰기에서 꺾었을 때 둘 다 한 줄에 들어가면 그렇게, 아니면 한 줄을 꽉 채워서 꺾어요.
+      for (let i = text.length - 1; i > 0; i--) {
+        if (text[i - 1] !== '_' && text[i - 1] !== ' ') continue;
+        const a1 = text.slice(0, i).trim(), b1 = text.slice(i).trim();
+        if (W(a1) <= maxMm && W(b1) <= maxMm) return [a1, b1];
       }
-      let cut = best;
-      if (cut < 1) { cut = 1; while (cut < text.length && W(text.slice(0, cut + 1)) <= maxMm) cut++; }
+      let cut = 1;
+      while (cut < text.length && W(text.slice(0, cut + 1)) <= maxMm) cut++;
       return [text.slice(0, cut).trim(), ...wrap(text.slice(cut).trim(), fontMm, bold, maxMm)];
     }
 
