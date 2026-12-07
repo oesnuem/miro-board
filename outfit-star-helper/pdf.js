@@ -85,17 +85,52 @@
 
   // 원본이 인쇄 크기보다 훨씬 크면 파일이 너무 커져서, 인쇄 크기 기준 450dpi로 맞춰 줄여요. (눈으로는 원본과 차이가 없어요)
   const PRINT_DPI = 450;
-  async function fitForPrint(dataUrl, wMm, hMm) {
+  async function fitForPrint(dataUrl, wMm, hMm, crop) {
     const im = await loadImage(dataUrl);
-    const tw = Math.max(1, Math.round(wMm / 25.4 * PRINT_DPI)), th = Math.max(1, Math.round(hMm / 25.4 * PRINT_DPI));
-    if (im.naturalWidth <= tw * 1.2) return { data: dataUrl, im };
+    const c = crop || { sx: 0, sy: 0, sw: im.naturalWidth, sh: im.naturalHeight };
+    const full = c.sx === 0 && c.sy === 0 && c.sw === im.naturalWidth && c.sh === im.naturalHeight;
+    let tw = Math.max(1, Math.round(wMm / 25.4 * PRINT_DPI)), th = Math.max(1, Math.round(hMm / 25.4 * PRINT_DPI));
+    if (full && im.naturalWidth <= tw * 1.2) return { data: dataUrl, im };
+    // 원본보다 크게 늘리지는 않아요 (늘려도 화질이 좋아지지 않아요)
+    if (c.sw < tw) { th = Math.round(th * c.sw / tw); tw = Math.round(c.sw); }
     const cv = document.createElement('canvas');
     cv.width = tw; cv.height = th;
     const g = cv.getContext('2d');
     g.fillStyle = '#fff'; g.fillRect(0, 0, tw, th);
     g.imageSmoothingQuality = 'high';
-    g.drawImage(im, 0, 0, tw, th);
-    return { data: cv.toDataURL('image/jpeg', 0.92), im };
+    g.drawImage(im, c.sx, c.sy, c.sw, c.sh, 0, 0, tw, th);
+    return { data: cv.toDataURL('image/jpeg', 0.92), im: cv };
+  }
+
+  // 사진 둘레의 흰 여백을 찾아요. 확대할 때 이 여백을 잘라내서 제품이 더 크게 보이게 해요.
+  async function whiteTrim(dataUrl) {
+    const im = await loadImage(dataUrl);
+    const W = im.naturalWidth, H = im.naturalHeight;
+    const k = Math.min(1, 400 / Math.max(W, H));
+    const w = Math.max(1, Math.round(W * k)), h = Math.max(1, Math.round(H * k));
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+    g.drawImage(im, 0, 0, w, h);
+    const d = g.getImageData(0, 0, w, h).data;
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (d[i] < 238 || d[i + 1] < 238 || d[i + 2] < 238) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    const fullBox = { sx: 0, sy: 0, sw: W, sh: H };
+    if (x1 < 0) return fullBox;
+    const m = Math.round(Math.max(w, h) * 0.02); // 가장자리가 잘리지 않게 조금 남겨요
+    x0 = Math.max(0, x0 - m); y0 = Math.max(0, y0 - m); x1 = Math.min(w - 1, x1 + m); y1 = Math.min(h - 1, y1 + m);
+    const box = { sx: x0 / k, sy: y0 / k, sw: (x1 - x0 + 1) / k, sh: (y1 - y0 + 1) / k };
+    box.sw = Math.min(box.sw, W - box.sx); box.sh = Math.min(box.sh, H - box.sy);
+    if (box.sw * box.sh > W * H * 0.95) return fullBox;
+    return box;
+  }
+
+  async function rawOf(im) {
+    try { return await originalOf(im); } catch (e) { return await im.getDataUrl('preview'); }
   }
 
   async function getAll(ids) {
@@ -165,22 +200,23 @@
       return [text.slice(0, cut).trim(), ...wrap(text.slice(cut).trim(), fontMm, bold, maxMm)];
     }
 
-    const layout = new Map(); // 사진 id -> { box, scale } , 글씨 id -> 처리 방법
+    const layout = new Map(); // 사진 id -> { box, moved, crop, raw }
     const capDraw = [];        // 크게 그릴 제품명
     const handledText = new Set();
+    let prepared = 0;
     for (const im of imgs) {
       const box = [X(im.x - im.width / 2), Y(im.y - im.height / 2), im.width * s, im.height * s];
-      layout.set(im.id, { box, ratio: 1, ox: box[0] + box[2] / 2, top: box[1] });
+      layout.set(im.id, { box, moved: false });
       if (!capPt) continue;
       // 이 사진의 제품명: 같은 그룹 또는 사진 바로 아래의 글씨
       const bottom = im.y + im.height / 2;
       const cands = texts.filter((t) => !isMark(plain(t)) && (im.groupId ? t.groupId === im.groupId : true) &&
         Math.abs(t.x - im.x) < Math.max(im.width * 0.6, 200) && t.y > bottom - 30 && t.y < bottom + 250).sort((p, q) => p.y - q.y);
       const cap = cands[0];
-      if (!cap) continue;
       const row = smallest(rows, im.y), col = smallest(cols, im.x);
-      const cellBottom = row ? Y(row[1]) : box[1] + box[3] + 300 * s;
-      const cellW = col ? (col[1] - col[0]) * s : 600 * s;
+      if (!cap || !row || !col) continue;
+      const cellTop = Y(row[0]), cellBottom = Y(row[1]);
+      const cellW = (col[1] - col[0]) * s, cellCx = X((col[0] + col[1]) / 2);
       const lines = parseText(cap.content);
       const bold = lines.some((l) => l.bold);
       const text = lines.map((l) => l.text).join(' ');
@@ -188,16 +224,22 @@
       let pt = capPt, wl;
       for (;;) {
         wl = wrap(text, pt * PT, bold, cellW * 0.94);
-        if (wl.length <= 3 || pt <= 5) break;
+        if (wl.length <= 3 || pt <= 4) break;
         pt -= 0.5;
       }
       const fmm = pt * PT, lh = fmm * 1.2, gap = 0.4, capH = lh * wl.length;
-      const maxImgH = cellBottom - 0.5 - box[1] - gap - capH;
-      const ratio = Math.max(0.5, Math.min(1, maxImgH / box[3]));
+      // 사진 확대: 흰 여백을 잘라내고, 칸 안에서 제품명 자리를 뺀 공간을 꽉 채워요.
+      let raw = null, crop = null;
+      try { raw = await rawOf(im); crop = await whiteTrim(raw); } catch (e) { /* 확대 없이 */ }
+      prepared++;
+      if (onProgress) onProgress(prepared, imgs.length);
+      const aspect = crop ? crop.sw / crop.sh : im.width / im.height;
+      const availTop = cellTop + 0.6, availBot = cellBottom - 0.5 - gap - capH, availW = cellW * 0.92;
+      let h = Math.max(1, availBot - availTop), w = h * aspect;
+      if (w > availW) { w = availW; h = w / aspect; }
       const L = layout.get(im.id);
-      L.ratio = ratio;
-      L.box = [L.ox - box[2] * ratio / 2, box[1], box[2] * ratio, box[3] * ratio];
-      capDraw.push({ lines: wl, fmm, lh, bold, color: (cap.style && cap.style.color) || '#1a1a1a', cx: L.ox, top: box[1] + box[3] * ratio + gap });
+      Object.assign(L, { moved: true, raw, crop, box: [cellCx - w / 2, availBot - h, w, h] });
+      capDraw.push({ lines: wl, fmm, lh, bold, color: (cap.style && cap.style.color) || '#1a1a1a', cx: cellCx, top: availBot + gap });
       handledText.add(cap.id);
     }
 
@@ -205,11 +247,10 @@
     let done = 0;
     const placed = [];
     for (const im of imgs) {
-      const box = layout.get(im.id).box;
+      const L = layout.get(im.id), box = L.box;
       try {
-        let raw;
-        try { raw = await originalOf(im); } catch (e) { raw = await im.getDataUrl('preview'); }
-        const fit = await fitForPrint(raw, box[2], box[3]);
+        const raw = L.raw || await rawOf(im);
+        const fit = await fitForPrint(raw, box[2], box[3], L.crop);
         const fmt = /^data:image\/png/i.test(fit.data) ? 'PNG' : 'JPEG';
         doc.addImage(fit.data, fmt, box[0], box[1], box[2], box[3], undefined, 'FAST');
         placed.push({ box, im: fit.im });
@@ -218,14 +259,15 @@
       if (onProgress) onProgress(done, imgs.length);
     }
 
-    // 사진이 줄어들었으면, 사진 위의 표시(⭐·🟢·이전시즌·컬러 태그)도 같은 비율로 따라 옮겨요.
+    // 사진을 키웠으면, 사진 위의 표시(⭐·🟢·이전시즌·컬러 태그)도 사진을 따라 옮겨요. (크기는 그대로)
     const follow = (t) => {
       for (const im of imgs) {
         const L = layout.get(im.id);
-        if (L.ratio === 1) continue;
-        const l = im.x - im.width / 2 - 80, r = im.x + im.width / 2 + 80, tp = im.y - im.height / 2 - 80, bt = im.y + im.height / 2;
-        if (t.x >= l && t.x <= r && t.y >= tp && t.y <= bt) {
-          return { x: L.ox + (X(t.x) - L.ox) * L.ratio, y: L.top + (Y(t.y) - L.top) * L.ratio, bottom: L.top + L.box[3] };
+        if (!L.moved) continue;
+        const l = im.x - im.width / 2, tp = im.y - im.height / 2;
+        if (t.x >= l - 80 && t.x <= l + im.width + 80 && t.y >= tp - 80 && t.y <= tp + im.height) {
+          const u = (t.x - l) / im.width, v = (t.y - tp) / im.height;
+          return { x: L.box[0] + u * L.box[2], y: L.box[1] + v * L.box[3], bottom: L.box[1] + L.box[3] };
         }
       }
       return null;
@@ -246,9 +288,9 @@
         const lines = parseText(t.content);
         if (!lines.length) continue;
         let fsMm = (st.fontSize || 14) * s;
-        // 인쇄 글씨를 키울 때는 컬러 태그 같은 다른 글씨도 너무 작지 않게 해요.
-        if (capPt && !isMark(lines.map((l) => l.text).join(' ').trim())) fsMm = Math.max(fsMm, capPt * PT * 0.75);
-        else if (capPt) fsMm = Math.max(fsMm, capPt * PT * 1.1);
+        // 확대할 때 컬러 태그 같은 글씨는 너무 작지 않게 하고, ⭐·🟢 같은 표시는 보드 크기 그대로 둬요.
+        const mark = isMark(lines.map((l) => l.text).join(' ').trim());
+        if (capPt && !mark) fsMm = Math.max(fsMm, capPt * PT * 0.75);
         const fs = px(fsMm);
         const lh = fs * 1.25;
         const boxW = px((t.width || 0) * s);
@@ -258,7 +300,7 @@
         let top = cy - (lh * lines.length) / 2;
         // 사진 안의 태그가 커져서 사진 아래 제품명과 겹치지 않게, 사진 밖으로 나가면 위로 올려요.
         const imgBottom = pos ? pos.bottom : (() => { const im = imgs.find((q) => Math.abs(q.x - t.x) < q.width / 2 && t.y > q.y - q.height / 2 && t.y < q.y + q.height / 2); return im ? layout.get(im.id).box[1] + layout.get(im.id).box[3] : null; })();
-        if (capPt && imgBottom != null && !isMark(lines.map((l) => l.text).join(' ').trim())) {
+        if (capPt && imgBottom != null && !mark) {
           const over = top + lh * lines.length - px(imgBottom - 0.3);
           if (over > 0) top -= over;
         }
