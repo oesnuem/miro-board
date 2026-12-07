@@ -132,7 +132,9 @@
     const name = strip(t.content);
     const out = [];
     if (st.fontFamily !== CAPTION_FONT) out.push('글꼴');
-    if (Math.round(st.fontSize || 0) !== CAPTION_SIZE) out.push('글씨 크기');
+    // 착장안에서는 긴 제품명을 한 줄로 두려고 글씨를 36보다 작게 줄일 수 있어요. 그건 문제로 보지 않아요.
+    const fs = Math.round(st.fontSize || 0);
+    if (fs !== CAPTION_SIZE && !(opts && opts.maxCaptionW && fs < CAPTION_SIZE && fs >= 16)) out.push('글씨 크기');
     if (st.textAlign !== 'center') out.push('정렬');
     if (Math.abs(t.x - p.img.x) > 3) out.push('가운데 위치');
     if (isWrapped(t) && !(opts && opts.maxCaptionW)) out.push('줄바꿈');

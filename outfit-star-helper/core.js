@@ -538,16 +538,21 @@
     const M = 10; // 칸 테두리와 띄울 여백
     const L = col[0] + M, R = col[1] - M, maxW = R - L;
     const isText = (m) => m.type === 'text';
+    // 제품명 = 사진 아래쪽에 있는 글씨 (⭐·이전시즌·🟢 제외)
+    const isCaption = (m) => isText(m) && m.y > img.y + img.height * 0.45 && !/⭐|이전시즌|1f7e2|🟢/i.test(m.content || '');
+    const fsOf = (m) => (m.style && m.style.fontSize) || 36;
+    const wrapped = (m) => m.height > fsOf(m) * 1.6;
     const bbox = (ms) => ({
       l: Math.min(...ms.map((m) => m.x - (m.width || 0) / 2)), r: Math.max(...ms.map((m) => m.x + (m.width || 0) / 2)),
       t: Math.min(...ms.map((m) => m.y - (m.height || 0) / 2)), b: Math.max(...ms.map((m) => m.y + (m.height || 0) / 2)),
     });
     const tooWide = members.some((m) => isText(m) && m.width > maxW + 1);
+    const capWrapped = members.some((m) => isCaption(m) && wrapped(m));
     let bb = bbox(members);
     let dx = (col[0] + col[1]) / 2 - (bb.l + bb.r) / 2;
     let dy = row ? (row[0] + row[1]) / 2 - (bb.t + bb.b) / 2 : 0;
     const sticksOut = bb.r - bb.l > maxW + 1;
-    if (!tooWide && !sticksOut && Math.abs(dx) < 2 && Math.abs(dy) < 2) return false;
+    if (!tooWide && !capWrapped && !sticksOut && Math.abs(dx) < 2 && Math.abs(dy) < 2) return false;
 
     // 그룹째 옮길 수 없어서 잠시 풀고, 고친 뒤 다시 묶습니다.
     if (group) await api.ungroup(group);
@@ -562,8 +567,24 @@
       await api.sync(chk);
       return chk;
     };
-    // 1) 칸보다 넓은 글씨 상자는 칸 너비로 (긴 제품명은 두 줄이 돼요)
-    for (let i = 0; i < cur.length; i++) if (isText(cur[i]) && cur[i].width > maxW + 1) cur[i] = await setWidth(cur[i], maxW);
+    // 제품명은 항상 한 줄: 칸 너비까지 넓혀 보고, 그래도 두 줄이면 한 줄이 될 때까지 글씨를 조금씩 줄여요.
+    const oneLine = async (m) => {
+      const top = m.y - m.height / 2;
+      if (m.width > maxW + 1 || wrapped(m)) { m.width = maxW; await api.sync(m); m = await api.getById(m.id); }
+      for (let k = 0; k < 12 && wrapped(m) && fsOf(m) > 16; k++) {
+        m.style.fontSize = Math.max(16, Math.floor(fsOf(m) * 0.93));
+        await api.sync(m);
+        m = await api.getById(m.id);
+      }
+      m.y = top + m.height / 2;
+      await api.sync(m);
+      return m;
+    };
+    // 1) 칸보다 넓은 글씨 상자는 칸 너비로. 제품명은 한 줄로 맞춰요.
+    for (let i = 0; i < cur.length; i++) {
+      if (isCaption(cur[i]) && (cur[i].width > maxW + 1 || wrapped(cur[i]))) cur[i] = await oneLine(cur[i]);
+      else if (isText(cur[i]) && cur[i].width > maxW + 1) cur[i] = await setWidth(cur[i], maxW);
+    }
     // 2) 사진 기준으로 가운데 맞추기
     bb = bbox(cur);
     const imgNow = cur.find((m) => m.id === img.id) || img;
@@ -578,6 +599,7 @@
       if (Math.abs(over) < 1) continue;
       const fs = (m.style && m.style.fontSize) || 36;
       const slack = (m.width - fs * 1.6) / 2; // 글자 하나 들어갈 만큼은 남겨요
+      if (isCaption(m)) { m.x -= over; await api.sync(m); continue; } // 제품명은 줄이면 두 줄이 되므로 안쪽으로 당겨요
       if (slack > Math.abs(over)) {
         cur[i] = await setWidth(m, m.width - 2 * Math.abs(over)); // 가운데는 그대로 두고 양쪽을 줄여요
       } else { m.x -= over; await api.sync(m); }
