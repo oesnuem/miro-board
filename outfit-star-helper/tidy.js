@@ -275,7 +275,8 @@
     const needCap = captionIssues(p, opts).filter((x) => x !== '캡션 없음').length > 0;
     let needSize = needsFit(p.img, opts.box);
     let sizeSkipped = false;
-    if (needSize && wouldOverlap(p, prods, opts.box)) { needSize = false; sizeSkipped = true; }
+    // 착장안은 칸 격자가 있어서 맞춘 뒤 칸 가운데로 옮기므로, 옆 사진과 겹치는지는 보지 않아요.
+    if (needSize && !opts.outfit && wouldOverlap(p, prods, opts.box)) { needSize = false; sizeSkipped = true; }
     const needGreen = greenNeedsMove(p);
     const gi = await groupIssue(p);
     const needPlace = opts.outfit && p.caption && Math.abs(p.caption.y - (p.img.y + p.img.height / 2 + 30 + p.caption.height / 2)) >= 3;

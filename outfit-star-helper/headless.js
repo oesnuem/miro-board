@@ -83,7 +83,7 @@
       notify('이 착장안 프레임에 시즌이 지정되지 않았어요. 패널에서 시즌을 지정해 주세요.', true);
       return;
     }
-    // 붙여 넣은 제품을 칸 가운데로 먼저 옮기고, 사진·제품명 크기를 규격에 맞춘 뒤, 다시 가운데로 맞추고 표시를 답니다.
+    // 붙여 넣은 제품의 사진·제품명 크기를 규격에 맞추고, 칸 가운데로 옮긴 뒤 표시를 답니다.
     let snapped = 0, sized = 0;
     const snapAll = async () => {
       if (!cfg.snapToCell) return;
@@ -92,9 +92,9 @@
         handledAt.set(img.id, Date.now());
       }
     };
-    await snapAll();
+    // 사진과 제품명이 따로 떨어져 있어도 한 제품으로 알아보도록, 규격 맞춤(묶기 포함)을 먼저 하고 칸 가운데로 옮겨요.
     sized = await fitOutfit(cfg, imgs);
-    if (sized) { snapped = 0; await snapAll(); }
+    await snapAll();
     imgs.forEach((i) => handledAt.set(i.id, Date.now()));
     if (!index && !indexing) notify('처음이라 시즌 보드 제품 목록을 만드는 중이에요. 2~3분 뒤 별표·태그가 달려요.');
     const idx = await ensureIndex(cfg);
