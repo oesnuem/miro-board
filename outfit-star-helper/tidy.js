@@ -18,6 +18,7 @@
 
   const CAPTION_FONT = 'noto_sans';
   const CAPTION_SIZE = 36;
+  const TAG_SIZE = 51; // 사진 안 특이사항 표시(medium, 숄더아님, 입자 큰 가죽 등)
 
   function isGreen(it) {
     if (it.type === 'emoji') return true;
@@ -45,7 +46,7 @@
     opts = opts || {};
     const kids = (await getAll(frame.childrenIds)).filter((k) => k.x != null || k.type === 'group');
     const imgs = kids.filter((k) => k.type === 'image');
-    const prods = new Map(imgs.map((im) => [im.id, { img: im, caption: null, tags: [], greens: [], owned: new Set() }]));
+    const prods = new Map(imgs.map((im) => [im.id, { img: im, caption: null, tags: [], inside: [], greens: [], owned: new Set() }]));
     const medW = median(imgs.map((i) => i.width)) || 500;
 
     // 1) 기존 그룹 소유권
@@ -65,7 +66,7 @@
       p.owned.add(t.id);
       if (kind === 'green') p.greens.push(t);
       else if (kind === 'below') { if (!belowCands.has(imgId)) belowCands.set(imgId, []); belowCands.get(imgId).push(t); }
-      else p.tags.push(t);
+      else { p.tags.push(t); if (kind === 'inside') p.inside.push(t); }
     };
     const kindOf = (t, im) => {
       if (isGreen(t)) return 'green';
@@ -138,6 +139,25 @@
     return out;
   }
 
+  // 사진 안 특이사항 표시 중 글씨 크기가 51이 아닌 것 (⭐·이전시즌 표시는 제외)
+  const isMarkText = (t) => { const s = strip(t.content); return !s || s.includes('⭐') || s === '이전시즌'; };
+  const tagsToFix = (p) => (p.inside || []).filter((t) => t.type === 'text' && !isMarkText(t) && Math.round((t.style && t.style.fontSize) || 0) !== TAG_SIZE);
+
+  // 글씨 크기를 51로 바꾸고, 줄바꿈이 그대로 유지되도록 너비도 같은 비율로 바꿔요. (가운데 위치는 그대로)
+  async function formatTags(p) {
+    let n = 0;
+    for (const t0 of tagsToFix(p)) {
+      const t = await api.getById(t0.id);
+      const old = (t.style && t.style.fontSize) || TAG_SIZE;
+      const k = TAG_SIZE / old;
+      t.style.fontSize = TAG_SIZE;
+      if (t.width) t.width = Math.round(t.width * k);
+      await api.sync(t);
+      n++;
+    }
+    return n > 0;
+  }
+
   // 🟢가 사진 가운데보다 왼쪽에 있으면 오른쪽 위로 옮겨야 함
   const greenNeedsMove = (p) => p.greens.some((g) => g.x < p.img.x - 1);
 
@@ -157,7 +177,9 @@
     const r = { frame, total: prods.length, noCaption: [], captionFmt: [], grouping: [], size: [], green: [], prods };
     for (const p of prods) {
       const ci = captionIssues(p);
-      if (ci[0] === '캡션 없음') r.noCaption.push(p); else if (ci.length) r.captionFmt.push({ p, issues: ci });
+      const tf = tagsToFix(p).length ? ['특이사항 글씨'] : [];
+      if (ci[0] === '캡션 없음') { r.noCaption.push(p); if (tf.length) r.captionFmt.push({ p, issues: tf }); }
+      else if (ci.length || tf.length) r.captionFmt.push({ p, issues: [...ci, ...tf] });
       const gi = await groupIssue(p);
       if (gi) r.grouping.push({ p, issue: gi });
       if (needsFit(p.img, opts.box)) r.size.push(p);
@@ -278,13 +300,15 @@
     // 착장안은 칸 격자가 있어서 맞춘 뒤 칸 가운데로 옮기므로, 옆 사진과 겹치는지는 보지 않아요.
     if (needSize && !opts.outfit && wouldOverlap(p, prods, opts.box)) { needSize = false; sizeSkipped = true; }
     const needGreen = greenNeedsMove(p);
+    const needTag = tagsToFix(p).length > 0;
     const gi = await groupIssue(p);
     const needPlace = opts.outfit && p.caption && Math.abs(p.caption.y - (p.img.y + p.img.height / 2 + 30 + p.caption.height / 2)) >= 3;
-    if (!needCap && !needSize && !needGreen && !gi && !needPlace) return sizeSkipped ? { done: [], sizeSkipped } : null;
+    if (!needCap && !needSize && !needGreen && !gi && !needPlace && !needTag) return sizeSkipped ? { done: [], sizeSkipped } : null;
     if (!(await ungroupIfOwn(p))) return { skipped: '다른 제품과 한 그룹' };
     const done = [];
     if (needSize && (await resize(p, opts.box))) done.push('크기');
     if (needGreen && (await moveGreens(p))) done.push('🟢');
+    if (needTag && (await formatTags(p))) done.push('특이사항 글씨');
     if (needCap && (await formatCaption(p, opts))) done.push('캡션');
     if (opts.outfit && (await placeCaption(p))) done.push('캡션 위치');
     if (await regroup(p)) done.push('그룹');

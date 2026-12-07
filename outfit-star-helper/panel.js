@@ -255,7 +255,7 @@
       const r = await T.inspect(f, opts);
       const med = T.median(r.prods.map((p) => p.img.height));
       html += '<h2>' + esc(await frameLabel(f)) + ' <span class="muted">제품 ' + r.total + '개 · 사진 높이 중간값 ' + Math.round(med) + '</span></h2>';
-      html += '<details><summary>캡션 형식 다름 <span class="count">' + r.captionFmt.length + '</span></summary><ul>' +
+      html += '<details><summary>글씨 형식 다름 (제품명·특이사항) <span class="count">' + r.captionFmt.length + '</span></summary><ul>' +
         r.captionFmt.map((c) => itemRow(capName(c.p) + ' (' + c.issues.join(', ') + ')', c.p.img.id)).join('') + '</ul></details>';
       html += '<details><summary>그룹 문제 <span class="count">' + r.grouping.length + '</span></summary><ul>' +
         r.grouping.map((g) => itemRow(capName(g.p) + ' (' + g.issue + ')', g.p.img.id)).join('') + '</ul></details>';
