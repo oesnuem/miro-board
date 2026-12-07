@@ -474,20 +474,23 @@
     } catch (e) { return false; }
   }
 
-  // 이전시즌 태그는 사진 위쪽 바깥(사진과 칸 윗선 사이)에 달아요. 옷의 넥라인 같은 디테일을 가리지 않게요.
-  const PREV_TAG_FS = 44;
-  function prevTagSpot(r) {
-    return { x: r.x, y: r.t - PREV_TAG_FS * 0.72 - 6 };
+  // 이전시즌 태그는 사진 윗선에 걸치게 달아요: 대부분은 사진 위에 겹치고 위로 조금 튀어나오게.
+  // 사진 안으로 깊이 들어가지 않아서 넥라인 같은 디테일을 덜 가려요. 크기는 예전처럼 사진 너비의 11%.
+  const prevTagFs = (w) => Math.max(36, Math.round(w * 0.11));
+  function prevTagSpot(r, fs) {
+    const h = fs * 1.43; // 글씨 상자 높이(한 줄)
+    return { x: r.x, y: r.t + h * 0.15 }; // 위로 35%, 사진 안으로 65%
   }
   async function addPrevTag(o) {
     const r = o.r;
-    const spot = prevTagSpot(r);
+    const fs = prevTagFs(r.w);
+    const spot = prevTagSpot(r, fs);
     const t = await api.createText({
       content: PREV_TAG_HTML,
       x: spot.x,
       y: spot.y,
-      width: PREV_TAG_FS * 4.2,
-      style: { fontSize: PREV_TAG_FS, textAlign: 'center', color: PREV_TAG_COLOR, fontFamily: 'noto_sans' },
+      width: fs * 4.2,
+      style: { fontSize: fs, textAlign: 'center', color: PREV_TAG_COLOR, fontFamily: 'noto_sans' },
     });
     await attachToFrame(t, o.item);
     await joinGroup(o.item, t); // 이전시즌 태그는 사진과 묶어서 같이 움직여요
@@ -498,14 +501,15 @@
   async function movePrevTagAbove(img, tag) {
     const im = await api.getById(img.id);
     const r = { x: im.x, t: im.y - im.height / 2 };
-    const spot = prevTagSpot(r);
+    const fs = prevTagFs(im.width);
+    const spot = prevTagSpot(r, fs);
     const t = await api.getById(tag.id);
-    if (Math.abs(t.y - spot.y) < 3 && Math.abs(t.x - spot.x) < 3 && Math.round(t.style.fontSize) === PREV_TAG_FS) return false;
+    if (Math.abs(t.y - spot.y) < 3 && Math.abs(t.x - spot.x) < 3 && Math.round(t.style.fontSize) === fs) return false;
     let members = null, g = null;
     if (t.groupId) { g = await api.getById(t.groupId); members = await api.groupItems(g); await api.ungroup(g); }
     const t2 = await api.getById(tag.id);
-    t2.style.fontSize = PREV_TAG_FS;
-    t2.width = PREV_TAG_FS * 4.2;
+    t2.style.fontSize = fs;
+    t2.width = fs * 4.2;
     t2.x = spot.x; t2.y = spot.y;
     await api.sync(t2);
     if (members && members.length > 1) await api.group(await getItems(members.map((m) => m.id)));

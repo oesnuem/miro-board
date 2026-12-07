@@ -263,19 +263,17 @@
         prepared++;
         if (onProgress) onProgress(prepared, imgs.length);
         const aspect = crop ? crop.sw / crop.sh : im.width / im.height;
-        // 이전시즌 태그가 있으면 사진 위쪽에 태그 자리를 남겨 두고, 태그는 그 자리에 놓아요. (넥라인을 가리지 않게)
+        // 이전시즌 태그는 보드처럼 사진 윗선에 걸치게 놓아요. (넥라인을 덜 가리게)
         const ptag = texts.filter((t) => plain(t) === '이전시즌' && Math.abs(t.x - im.x) < im.width / 2 + 80 &&
           t.y >= im.y - im.height / 2 - 200 && t.y <= im.y + im.height / 2 + 80).sort((p, q) => Math.abs(p.y - im.y) - Math.abs(q.y - im.y))[0];
-        let tagSpace = 0;
-        if (ptag) {
-          const tagH = ((ptag.style && ptag.style.fontSize) || 44) * s * 1.25;
-          fixedPos.set(ptag.id, { x: cellCx, y: cellTop + 0.6 + tagH / 2 });
-          tagSpace = tagH + 0.3;
-        }
+        // 태그는 사진 윗선에 걸치게(위로 35%만 튀어나오게) 놓고, 튀어나오는 만큼만 위쪽 자리를 남겨요.
+        const tagH = ptag ? ((ptag.style && ptag.style.fontSize) || 53) * s * 1.25 : 0;
+        const tagSpace = ptag ? tagH * 0.35 + 0.2 : 0;
         const availTop = cellTop + 0.6 + tagSpace, availBot = cellBottom - 0.5 - gap - capH, availW = cellW * 0.92;
         let h = Math.max(1, availBot - availTop), w = h * aspect;
         if (w > availW) { w = availW; h = w / aspect; }
         Object.assign(L, { moved: true, raw, crop, box: [cellCx - w / 2, availBot - h, w, h] });
+        if (ptag) fixedPos.set(ptag.id, { x: cellCx, y: (availBot - h) + tagH * 0.15 });
         capCx = cellCx; capTop = availBot + gap;
       } else {
         // 글씨만 키울 때: 사진은 그대로 두되, 제품명이 칸 밖으로 넘치면 그만큼만 사진을 줄여요.
