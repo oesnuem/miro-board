@@ -51,6 +51,19 @@
     return indexing;
   }
 
+  // 보드를 열자마자(또는 시즌 보드가 바뀐 뒤) 제품 목록을 미리 만들어 둬요.
+  // 그래야 착장안에 처음 넣은 제품에도 ⭐·이전시즌 태그가 바로 달려요.
+  let prebuildTimer = null;
+  function prebuildSoon(delay) {
+    clearTimeout(prebuildTimer);
+    prebuildTimer = setTimeout(async () => {
+      try {
+        const cfg = await C.getConfig();
+        if (Object.values(cfg.frames).some((f) => f.kind === 'outfit')) await ensureIndex(cfg);
+      } catch (e) { console.error(e); }
+    }, delay);
+  }
+
   // 내 사용자 id. 앱 권한에 identity:read가 없으면 알 수 없어서, 이 화면에서 일어난 변경만 처리해요.
   async function whoAmI() {
     try { return await miro.board.getUserInfo(); } catch (e) { dbg('getUserInfo 불가 → 이 화면의 변경만 처리'); return { id: null }; }
@@ -96,7 +109,7 @@
     sized = await fitOutfit(cfg, imgs);
     await snapAll();
     imgs.forEach((i) => handledAt.set(i.id, Date.now()));
-    if (!index && !indexing) notify('처음이라 시즌 보드 제품 목록을 만드는 중이에요. 2~3분 뒤 별표·태그가 달려요.');
+    if (!index) notify('시즌 보드 제품 목록을 만드는 중이에요. 잠시 뒤(최대 1~2분) 별표·태그가 달려요.');
     const idx = await ensureIndex(cfg);
     imgs.forEach((i) => handledAt.set(i.id, Date.now()));
     const res = await C.audit(cfg, idx, season);
@@ -166,7 +179,7 @@
       if (!mine.length) return;
 
       // 출처 보드에 새 사진이 추가되면 목록을 다시 만듭니다.
-      if (mine.some((i) => fcOf(i.parentId) && fcOf(i.parentId).kind !== 'outfit')) index = null;
+      if (mine.some((i) => fcOf(i.parentId) && fcOf(i.parentId).kind !== 'outfit')) { index = null; prebuildSoon(15000); }
 
       const bySeason = new Map();
       let inTable = 0;
@@ -269,9 +282,10 @@
     // 패널에서 설정을 바꾸면 목록을 새로 만들도록 신호를 받습니다.
     try {
       const ch = new BroadcastChannel('outfit-star-helper');
-      ch.onmessage = (m) => { if (m.data === 'config-changed') index = null; };
+      ch.onmessage = (m) => { if (m.data === 'config-changed') { index = null; prebuildSoon(3000); } };
     } catch (e) { /* 지원하지 않는 브라우저 */ }
   }
 
   init();
+  prebuildSoon(4000);
 })();
