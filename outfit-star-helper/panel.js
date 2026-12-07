@@ -179,10 +179,12 @@
       const d = new Date();
       const stamp = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
       const fileName = name + ' ' + stamp + '.pdf';
-      const textPt = parseFloat($('pdfText').value) || null;
+      const mode = $('pdfText').value; // none | photo | text | both
+      const textPt = (mode === 'text' || mode === 'both') ? 4.5 : null;
+      const zoomPhoto = mode === 'photo' || mode === 'both';
       const r = await window.OutfitPdf.makePdf(frames, fileName, (p, pt, i, it) => {
         st.textContent = p + '/' + pt + '쪽 만드는 중 · 사진 ' + i + '/' + it;
-      }, { textPt });
+      }, { textPt, zoomPhoto });
       st.innerHTML = 'PDF ' + r.pages + '쪽을 만들었어요 (' + (r.size / 1048576).toFixed(1) + 'MB). 내려받기가 시작되지 않으면 ' +
         '<a href="' + r.url + '" download="' + esc(fileName) + '" target="_blank">여기를 눌러 저장</a>하거나 ' +
         '<a href="#" id="pdfOpen">새 창에서 열기</a>를 눌러 주세요.';

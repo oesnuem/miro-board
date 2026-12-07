@@ -140,7 +140,7 @@
   }
 
   // 프레임 하나를 PDF 한 페이지로 그립니다.
-  async function drawFrame(doc, frame, onProgress, preview, textPt) {
+  async function drawFrame(doc, frame, onProgress, preview, textPt, zoomPhoto) {
     const kids = (await getAll(frame.childrenIds)).filter((k) => k.x != null);
     // 보드의 빈 여백은 빼고, 칸 격자와 내용이 있는 부분만 A4에 꽉 차게 맞춰요.
     let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
@@ -174,7 +174,8 @@
     const imgs = kids.filter((k) => k.type === 'image');
     const texts = kids.filter((k) => k.type === 'text' || k.type === 'sticky_note');
     const PT = 0.3528; // 1pt = 0.3528mm
-    const capPt = textPt || null;
+    const capPt = textPt || null;           // 제품명 글씨 키우기
+    const relayout = !!(capPt || zoomPhoto); // 사진이나 글씨 중 하나라도 바꾸면 칸 안 배치를 다시 해요
     const meas = document.createElement('canvas').getContext('2d');
     const FONT = '"Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
     const rows = kids.filter((k) => k.type === 'shape' && k.width > frame.width * 0.5).map((r) => [r.y - r.height / 2, r.y + r.height / 2]);
@@ -207,7 +208,7 @@
     for (const im of imgs) {
       const box = [X(im.x - im.width / 2), Y(im.y - im.height / 2), im.width * s, im.height * s];
       layout.set(im.id, { box, moved: false });
-      if (!capPt) continue;
+      if (!relayout) continue;
       // 이 사진의 제품명: 같은 그룹 또는 사진 바로 아래의 글씨
       const bottom = im.y + im.height / 2;
       const cands = texts.filter((t) => !isMark(plain(t)) && (im.groupId ? t.groupId === im.groupId : true) &&
@@ -221,25 +222,38 @@
       const bold = lines.some((l) => l.bold);
       const text = lines.map((l) => l.text).join(' ');
       // 글씨 크기는 모든 제품이 같게 두고, 긴 이름만 세 줄까지 꺾어요. (그래도 넘치면 그때만 조금 줄여요)
-      let pt = capPt, wl;
+      // 글씨를 키우지 않을 때는 보드의 제품명 크기 그대로 써요.
+      const boardPt = ((cap.style && cap.style.fontSize) || 36) * s / PT;
+      let pt = capPt || boardPt, wl;
       for (;;) {
         wl = wrap(text, pt * PT, bold, cellW * 0.94);
-        if (wl.length <= 3 || pt <= 4) break;
+        if (wl.length <= 3 || pt <= Math.min(4, boardPt)) break;
         pt -= 0.5;
       }
       const fmm = pt * PT, lh = fmm * 1.2, gap = 0.4, capH = lh * wl.length;
-      // 사진 확대: 흰 여백을 잘라내고, 칸 안에서 제품명 자리를 뺀 공간을 꽉 채워요.
-      let raw = null, crop = null;
-      try { raw = await rawOf(im); crop = await whiteTrim(raw); } catch (e) { /* 확대 없이 */ }
-      prepared++;
-      if (onProgress) onProgress(prepared, imgs.length);
-      const aspect = crop ? crop.sw / crop.sh : im.width / im.height;
-      const availTop = cellTop + 0.6, availBot = cellBottom - 0.5 - gap - capH, availW = cellW * 0.92;
-      let h = Math.max(1, availBot - availTop), w = h * aspect;
-      if (w > availW) { w = availW; h = w / aspect; }
       const L = layout.get(im.id);
-      Object.assign(L, { moved: true, raw, crop, box: [cellCx - w / 2, availBot - h, w, h] });
-      capDraw.push({ lines: wl, fmm, lh, bold, color: (cap.style && cap.style.color) || '#1a1a1a', cx: cellCx, top: availBot + gap });
+      let capCx, capTop;
+      if (zoomPhoto) {
+        // 사진 확대: 흰 여백을 잘라내고, 칸 안에서 제품명 자리를 뺀 공간을 꽉 채워요.
+        let raw = null, crop = null;
+        try { raw = await rawOf(im); crop = await whiteTrim(raw); } catch (e) { /* 확대 없이 */ }
+        prepared++;
+        if (onProgress) onProgress(prepared, imgs.length);
+        const aspect = crop ? crop.sw / crop.sh : im.width / im.height;
+        const availTop = cellTop + 0.6, availBot = cellBottom - 0.5 - gap - capH, availW = cellW * 0.92;
+        let h = Math.max(1, availBot - availTop), w = h * aspect;
+        if (w > availW) { w = availW; h = w / aspect; }
+        Object.assign(L, { moved: true, raw, crop, box: [cellCx - w / 2, availBot - h, w, h] });
+        capCx = cellCx; capTop = availBot + gap;
+      } else {
+        // 글씨만 키울 때: 사진은 그대로 두되, 제품명이 칸 밖으로 넘치면 그만큼만 사진을 줄여요.
+        const maxImgH = cellBottom - 0.5 - box[1] - gap - capH;
+        const ratio = Math.max(0.5, Math.min(1, maxImgH / box[3]));
+        const ox = box[0] + box[2] / 2;
+        Object.assign(L, { moved: ratio < 1, box: [ox - box[2] * ratio / 2, box[1], box[2] * ratio, box[3] * ratio] });
+        capCx = ox; capTop = box[1] + box[3] * ratio + gap;
+      }
+      capDraw.push({ lines: wl, fmm, lh, bold, color: (cap.style && cap.style.color) || '#1a1a1a', cx: capCx, top: capTop });
       handledText.add(cap.id);
     }
 
@@ -300,7 +314,7 @@
         let top = cy - (lh * lines.length) / 2;
         // 사진 안의 태그가 커져서 사진 아래 제품명과 겹치지 않게, 사진 밖으로 나가면 위로 올려요.
         const imgBottom = pos ? pos.bottom : (() => { const im = imgs.find((q) => Math.abs(q.x - t.x) < q.width / 2 && t.y > q.y - q.height / 2 && t.y < q.y + q.height / 2); return im ? layout.get(im.id).box[1] + layout.get(im.id).box[3] : null; })();
-        if (capPt && imgBottom != null && !mark) {
+        if (relayout && imgBottom != null && !mark) {
           const over = top + lh * lines.length - px(imgBottom - 0.3);
           if (over > 0) top -= over;
         }
@@ -308,7 +322,7 @@
           g.font = (ln.bold ? '700 ' : '400 ') + fs + 'px ' + FONT;
           const tw = g.measureText(ln.text).width;
           let x;
-          if (align === 'center' || capPt) x = cx - tw / 2;
+          if (align === 'center' || relayout) x = cx - tw / 2;
           else if (align === 'right') x = cx + boxW / 2 - tw;
           else x = cx - boxW / 2;
           const y = top + i * lh;
@@ -353,7 +367,7 @@
     let previewUrl = null;
     for (let i = 0; i < frames.length; i++) {
       if (i > 0) doc.addPage('a4', 'portrait');
-      const pv = await drawFrame(doc, frames[i], (d, t) => onProgress && onProgress(i + 1, frames.length, d, t), i === 0 && opts && opts.preview, opts && opts.textPt);
+      const pv = await drawFrame(doc, frames[i], (d, t) => onProgress && onProgress(i + 1, frames.length, d, t), i === 0 && opts && opts.preview, opts && opts.textPt, opts && opts.zoomPhoto);
       if (pv) previewUrl = pv;
     }
     const blob = doc.output('blob');
