@@ -125,7 +125,12 @@
       if (fps.has(o.fp)) { await C.addStar(o); stars++; }
     }
     for (const o of res.missingTag) {
-      if (newIds.has(o.item.id)) { await C.addPrevTag(o); tags++; }
+      if (newIds.has(o.item.id)) {
+        await C.addPrevTag(o); tags++;
+        // 태그가 사진 위에 붙으면서 묶음이 커졌으니 칸 가운데로 다시 맞춰요.
+        if (cfg.snapToCell) { try { await C.snapToCell(await C.api.getById(o.item.id), cfg); } catch (e) { console.error(e); } }
+        handledAt.set(o.item.id, Date.now());
+      }
     }
 
     const parts = [];

@@ -226,6 +226,7 @@
     const layout = new Map(); // 사진 id -> { box, moved, crop, raw }
     const capDraw = [];        // 크게 그릴 제품명
     const handledText = new Set();
+    const fixedPos = new Map(); // 이전시즌 태그 id -> PDF에서 놓을 자리 (사진 위쪽 바깥)
     let prepared = 0;
     for (const im of imgs) {
       const box = [X(im.x - im.width / 2), Y(im.y - im.height / 2), im.width * s, im.height * s];
@@ -262,7 +263,16 @@
         prepared++;
         if (onProgress) onProgress(prepared, imgs.length);
         const aspect = crop ? crop.sw / crop.sh : im.width / im.height;
-        const availTop = cellTop + 0.6, availBot = cellBottom - 0.5 - gap - capH, availW = cellW * 0.92;
+        // 이전시즌 태그가 있으면 사진 위쪽에 태그 자리를 남겨 두고, 태그는 그 자리에 놓아요. (넥라인을 가리지 않게)
+        const ptag = texts.filter((t) => plain(t) === '이전시즌' && Math.abs(t.x - im.x) < im.width / 2 + 80 &&
+          t.y >= im.y - im.height / 2 - 200 && t.y <= im.y + im.height / 2 + 80).sort((p, q) => Math.abs(p.y - im.y) - Math.abs(q.y - im.y))[0];
+        let tagSpace = 0;
+        if (ptag) {
+          const tagH = ((ptag.style && ptag.style.fontSize) || 44) * s * 1.25;
+          fixedPos.set(ptag.id, { x: cellCx, y: cellTop + 0.6 + tagH / 2 });
+          tagSpace = tagH + 0.3;
+        }
+        const availTop = cellTop + 0.6 + tagSpace, availBot = cellBottom - 0.5 - gap - capH, availW = cellW * 0.92;
         let h = Math.max(1, availBot - availTop), w = h * aspect;
         if (w > availW) { w = availW; h = w / aspect; }
         Object.assign(L, { moved: true, raw, crop, box: [cellCx - w / 2, availBot - h, w, h] });
@@ -332,7 +342,7 @@
         const fs = px(fsMm);
         const lh = fs * 1.25;
         const boxW = px((t.width || 0) * s);
-        const pos = follow(t);
+        const pos = fixedPos.get(t.id) || follow(t);
         const cx = px(pos ? pos.x : X(t.x)), cy = px(pos ? pos.y : Y(t.y));
         const align = st.textAlign || 'left';
         let top = cy - (lh * lines.length) / 2;

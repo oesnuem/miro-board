@@ -474,19 +474,42 @@
     } catch (e) { return false; }
   }
 
+  // 이전시즌 태그는 사진 위쪽 바깥(사진과 칸 윗선 사이)에 달아요. 옷의 넥라인 같은 디테일을 가리지 않게요.
+  const PREV_TAG_FS = 44;
+  function prevTagSpot(r) {
+    return { x: r.x, y: r.t - PREV_TAG_FS * 0.72 - 6 };
+  }
   async function addPrevTag(o) {
     const r = o.r;
-    const fs = Math.max(36, Math.round(r.w * 0.11));
+    const spot = prevTagSpot(r);
     const t = await api.createText({
       content: PREV_TAG_HTML,
-      x: r.x,
-      y: r.t + fs * 0.9,
-      width: fs * 4.2,
-      style: { fontSize: fs, textAlign: 'center', color: PREV_TAG_COLOR, fontFamily: 'noto_sans' },
+      x: spot.x,
+      y: spot.y,
+      width: PREV_TAG_FS * 4.2,
+      style: { fontSize: PREV_TAG_FS, textAlign: 'center', color: PREV_TAG_COLOR, fontFamily: 'noto_sans' },
     });
     await attachToFrame(t, o.item);
     await joinGroup(o.item, t); // 이전시즌 태그는 사진과 묶어서 같이 움직여요
     return t;
+  }
+
+  // 이미 사진 위에 얹혀 있는 이전시즌 태그를 사진 위쪽 바깥으로 옮겨요. (그룹째 옮길 수 없어서 잠시 풀었다 다시 묶어요)
+  async function movePrevTagAbove(img, tag) {
+    const im = await api.getById(img.id);
+    const r = { x: im.x, t: im.y - im.height / 2 };
+    const spot = prevTagSpot(r);
+    const t = await api.getById(tag.id);
+    if (Math.abs(t.y - spot.y) < 3 && Math.abs(t.x - spot.x) < 3 && Math.round(t.style.fontSize) === PREV_TAG_FS) return false;
+    let members = null, g = null;
+    if (t.groupId) { g = await api.getById(t.groupId); members = await api.groupItems(g); await api.ungroup(g); }
+    const t2 = await api.getById(tag.id);
+    t2.style.fontSize = PREV_TAG_FS;
+    t2.width = PREV_TAG_FS * 4.2;
+    t2.x = spot.x; t2.y = spot.y;
+    await api.sync(t2);
+    if (members && members.length > 1) await api.group(await getItems(members.map((m) => m.id)));
+    return true;
   }
 
   // 원본 캡션을 같은 글씨 모양으로, 사진 크기에 맞춰 사진 아래에 달고 사진과 묶습니다.
@@ -631,6 +654,6 @@
     KINDS, ROLES, DEFAULTS, STAR_CHAR, PREV_TAG_PLAIN, SEASONS,
     strip, api, sleep, parseSeason, seasonOrder, getConfig, saveConfig, outfitSeasons, detectSeason,
     fingerprint, buildIndex, pmap, classify, scanOutfits, audit, nameOf,
-    hasStar, hasTag, hasCaption, addStar, addPrevTag, joinGroup, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
+    hasStar, hasTag, hasCaption, addStar, addPrevTag, joinGroup, movePrevTagAbove, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
   };
 })(window);
