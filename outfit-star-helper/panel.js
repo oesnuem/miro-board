@@ -283,6 +283,46 @@
     } catch (e) { console.error(e); $('suggestStatus').textContent = '오류: ' + (e && e.message ? e.message : e); }
   }
 
+  // ---------- 라인시트 ----------
+  async function lsInfo() {
+    const season = (C.parseSeason($('lsSeason').value) || {}).code;
+    if (!season) { $('lsInfo').textContent = ''; return; }
+    cfg = await C.getConfig();
+    const items = await C.lineSheetFor(cfg, season);
+    const pasted = cfg.linesheets && cfg.linesheets[season];
+    $('lsInfo').textContent = items ? (items.length + '개 · ' + (pasted ? '붙여 넣은 라인시트 (' + new Date(pasted.at).toLocaleDateString() + ')' : '기본 라인시트 파일')) : '라인시트 없음';
+  }
+  async function lsSave() {
+    const season = (C.parseSeason($('lsSeason').value) || {}).code;
+    if (!season) { $('lsStatus').textContent = '시즌을 27SP처럼 입력해 주세요.'; return; }
+    const items = C.parseLineSheet($('lsText').value);
+    if (!items.length) { $('lsStatus').textContent = '제품명·컬러 열을 찾지 못했어요. 머리글(Name, Color)까지 같이 복사해 주세요.'; return; }
+    cfg = await C.getConfig();
+    cfg.linesheets = cfg.linesheets || {};
+    cfg.linesheets[season] = { at: Date.now(), items };
+    await C.saveConfig(cfg);
+    broadcastChanged();
+    $('lsText').value = '';
+    $('lsStatus').textContent = season + ' 라인시트 ' + items.length + '개를 저장했어요. (첫 제품: ' + items[0].name + ' ' + items[0].color + ')';
+    await lsInfo();
+  }
+  async function lsSort() {
+    const season = (C.parseSeason($('lsSeason').value) || {}).code;
+    if (!season) { $('lsStatus').textContent = '시즌을 27SP처럼 입력해 주세요.'; return; }
+    cfg = await C.getConfig();
+    const items = await C.lineSheetFor(cfg, season);
+    if (!items) { $('lsStatus').textContent = season + ' 라인시트가 없어요.'; return; }
+    const ids = Object.entries(cfg.frames).filter(([, v]) => (v.kind === 'clothes' || v.kind === 'acc') && v.season === season).map(([id]) => id);
+    if (!ids.length) { $('lsStatus').textContent = season + ' NEW 시즌 보드가 없어요. 프레임 제목을 "' + season + ' 의류"처럼 달아 주세요.'; return; }
+    let msg = [];
+    for (const id of ids) {
+      $('lsStatus').textContent = '정렬 중…';
+      const r = await C.sortByLineSheet(await C.api.getById(id), items, cfg);
+      msg.push('제품 ' + (r.matched + r.unmatched) + '개 중 ' + r.matched + '개 라인시트 순서' + (r.unmatched ? ', 라인시트에 없는 ' + r.unmatched + '개는 뒤로' : ''));
+    }
+    $('lsStatus').textContent = msg.join(' / ');
+  }
+
   // ---------- 시즌 보드 정리 ----------
   const T = window.OutfitTidy;
   function tidyStatus(m) { $('tidyStatus').textContent = m || ''; }
@@ -431,6 +471,11 @@
       const id = e.target.getAttribute && e.target.getAttribute('data-zoom');
       if (id) zoomTo(id);
     });
+    $('lsSeason').value = (C.outfitSeasons(cfg)[0] || '');
+    $('lsSeason').onchange = lsInfo;
+    $('lsSave').onclick = lsSave;
+    $('lsSort').onclick = lsSort;
+    lsInfo();
     $('suggestSel').onclick = suggestSelected;
     $('suggestClear').onclick = () => { localStorage.removeItem('osh-suggest'); renderSuggest(); };
     window.addEventListener('storage', (e) => { if (e.key === 'osh-suggest') renderSuggest(); });

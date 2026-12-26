@@ -40,7 +40,7 @@
 </head>
 <body>
   <h2>1. 보드 지정</h2>
-  <div class="muted">보드에서 프레임을 선택하고 종류를 누르세요. 시즌은 비워 두면 프레임 안의 큰 글씨(예: 26WI)에서 자동으로 읽어요.</div>
+  <div class="muted"><b>프레임 제목만 달면 자동으로 정해져요.</b> 예) <code>27SP</code>(착장안 첫 보드, 오른쪽 착장안은 같은 시즌을 따라가요) · <code>27SP 의류</code> · <code>27SP ACC</code> · <code>26WI</code>(지난 시즌 의류) · <code>기본 티셔츠</code> · <code>캐리재촬영</code> · <code>기존 ACC</code> · <code>실물 복제</code>. 제목이 없는 프레임만 아래 버튼으로 지정하세요.</div>
   <div class="row"><label>시즌 <input type="text" id="season" placeholder="예: 27SP" /></label></div>
   <div class="kinds" id="kindButtons"></div>
   <div class="row"><button id="clearKind">선택한 프레임 지정 해제</button></div>
@@ -93,6 +93,15 @@
     <div class="row"><button id="suggestSel">선택한 착장안 사진으로 보기</button><button id="suggestClear">목록 비우기</button></div>
     <div id="suggestStatus" class="muted"></div>
     <div id="suggestList"></div>
+  </div>
+
+  <div class="section">
+    <h2>7. 라인시트 순서</h2>
+    <div class="muted">NEW 시즌 의류·ACC 보드에 제품을 올리면 라인시트 순서대로 자동 정렬해요. 라인시트 NEW 탭의 Product no.~Color 열(머리글 포함)을 복사해서 붙여 넣고 저장하세요. 라인시트는 이 미로 보드 안에만 저장돼요. 라인시트가 바뀌면 다시 붙여 넣으면 돼요.</div>
+    <div class="row">시즌 <input type="text" id="lsSeason" placeholder="예: 27SP" /> <span id="lsInfo" class="muted"></span></div>
+    <textarea id="lsText" rows="4" style="width:100%;font:inherit;border:1px solid #d0d0d0;border-radius:6px;padding:5px" placeholder="라인시트 표를 여기에 붙여 넣기"></textarea>
+    <div class="row"><button id="lsSave">붙여 넣은 라인시트 저장</button><button id="lsSort">이 시즌 보드 지금 정렬</button></div>
+    <div id="lsStatus" class="muted"></div>
   </div>
 
   <script>

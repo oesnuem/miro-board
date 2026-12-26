@@ -181,6 +181,78 @@
     } catch (e) { console.error(e); }
   }
 
+  // ---------- 보드 이름 기준 자동 반영 (검수 없이) ----------
+  // 보드를 열 때와 프레임 제목이 바뀔 때, 착장안 전체를 그 보드의 시즌 기준으로 맞춰요:
+  // 빠진 ⭐·이전시즌 태그·제품명을 달고, 시즌이 바뀌어 더는 ⭐ 대상이 아닌 제품의 ⭐는 떼요.
+  // 여러 사람이 동시에 보드를 열어도 겹치지 않게, 보드에 마지막 실행 시각을 남겨 3분 안에는 다시 하지 않아요.
+  let autoTimer = null, autoBusy = false;
+  function autoApplySoon(delay, force) {
+    clearTimeout(autoTimer);
+    autoTimer = setTimeout(() => autoApply(force), delay);
+  }
+  function sigOf(cfg) {
+    return Object.entries(cfg.frames).filter(([, v]) => v.kind !== 'outfit').map(([id, v]) => id + v.kind + (v.season || '')).sort().join('|') + '#' +
+      Object.entries(cfg.frames).filter(([, v]) => v.kind === 'outfit').map(([id, v]) => id + (v.season || '')).sort().join('|');
+  }
+  let lastSig = null;
+  async function autoApply(force) {
+    if (autoBusy || busy) { autoApplySoon(5000, force); return; }
+    autoBusy = true;
+    try {
+      const cfg = await C.getConfig();
+      const sig = sigOf(cfg);
+      const changed = lastSig !== null && sig !== lastSig;
+      lastSig = sig;
+      if (!force && !changed && Date.now() - (cfg.lastAutoApply || 0) < 30 * 60000) return;
+      if (Date.now() - (cfg.lastAutoApply || 0) < 3 * 60000 && !changed) return; // 다른 사람이 방금 했어요
+      const seasons = C.outfitSeasons(cfg);
+      if (!seasons.length) return;
+      cfg.lastAutoApply = Date.now();
+      await C.saveConfig(cfg);
+      const idx = await ensureIndex(cfg);
+      let tags = 0, stars = 0, caps = 0, removed = 0;
+      for (const season of seasons) {
+        const res = await C.audit(cfg, idx, season);
+        for (const w of res.wrongStars) for (const m of w.marks) { try { await C.api.remove(m.item); removed++; } catch (e) { /* 이미 없음 */ } }
+        for (const o of res.missingTag) { await C.addPrevTag(o); tags++; if (cfg.snapToCell) { try { await C.snapToCell(await C.api.getById(o.item.id), cfg); } catch (e) { /* 무시 */ } } }
+        for (const o of res.missingStar) { await C.addStar(o); stars++; }
+        for (const o of res.missingCaption) { if (await C.addCaption(o)) caps++; }
+        res.scan.images.forEach((o) => handledAt.set(o.item.id, Date.now()));
+      }
+      const parts = [];
+      if (tags) parts.push('이전시즌 태그 ' + tags + '개');
+      if (stars) parts.push('별표 ' + stars + '개');
+      if (caps) parts.push('제품명 ' + caps + '개');
+      if (removed) parts.push('시즌이 지난 제품의 별표 ' + removed + '개 정리');
+      if (parts.length) notify('보드 이름(' + seasons.join(', ') + ') 기준으로 맞췄어요: ' + parts.join(', '));
+    } catch (e) { console.error(e); dbg('autoApply 오류: ' + (e && e.message)); } finally { autoBusy = false; }
+  }
+
+  // ---------- 라인시트 순서로 정렬 ----------
+  const sortPending = new Set();
+  let sortTimer = null;
+  function queueSort(frameId) {
+    sortPending.add(frameId);
+    clearTimeout(sortTimer);
+    sortTimer = setTimeout(processSort, 12000); // 자동 정리(8초)가 끝난 뒤에 해요
+  }
+  async function processSort() {
+    if (busy || tidyBusy) { sortTimer = setTimeout(processSort, 4000); return; }
+    const ids = [...sortPending];
+    sortPending.clear();
+    try {
+      const cfg = await C.getConfig();
+      for (const fid of ids) {
+        const fc = cfg.frames[fid];
+        if (!fc || !fc.season) continue;
+        const sheet = await C.lineSheetFor(cfg, fc.season);
+        if (!sheet) continue;
+        const r = await C.sortByLineSheet(await C.api.getById(fid), sheet, cfg);
+        if (r.moved) notify(fc.season + ' 보드를 라인시트 순서로 정렬했어요. (' + r.matched + '개 일치' + (r.unmatched ? ', 라인시트에 없는 제품 ' + r.unmatched + '개는 뒤로' : '') + ')');
+      }
+    } catch (e) { console.error(e); dbg('sort 오류: ' + (e && e.message)); }
+  }
+
   // ---------- 제품명만 쓰면 사진 끌어오기 ----------
   // 착장안에 제품명(예: 브리즈울롤넥탑_red)을 정확히 쓰면, 그 제품 사진을 글씨 위에 넣어요.
   const namePending = new Set();
@@ -310,6 +382,8 @@
         const f = await C.api.getById(fid);
         const r = await window.OutfitTidy.tidy(f, { onlyIds: set, box: cfg.productBox });
         changed += r.changed;
+        const fc = cfg.frames[fid];
+        if (fc && (fc.kind === 'clothes' || fc.kind === 'acc') && fc.season) queueSort(fid);
       }
       if (changed) notify('시즌 보드 제품 ' + changed + '개를 정리했어요. (캡션·그룹)');
     } catch (e) {
@@ -344,6 +418,7 @@
     // 캡션 글씨를 고치거나 제품을 옮겼을 때 시즌 보드도 정리합니다. (미로의 실험 기능이라 없으면 건너뜀)
     try {
       miro.board.ui.on('experimental:items:update', (ev) => {
+        if ((ev.items || []).some((i) => i.type === 'frame')) autoApplySoon(5000, false);
         const changed = (ev.items || []).filter((i) => i.type === 'text' || i.type === 'image');
         if (changed.length) queueTidy(changed.map((i) => i.id), 8000);
         const ts = (ev.items || []).filter((i) => i.type === 'text');
@@ -354,10 +429,11 @@
     // 패널에서 설정을 바꾸면 목록을 새로 만들도록 신호를 받습니다.
     try {
       const ch = new BroadcastChannel('outfit-star-helper');
-      ch.onmessage = (m) => { if (m.data === 'config-changed') { index = null; prebuildSoon(3000); } };
+      ch.onmessage = (m) => { if (m.data === 'config-changed') { index = null; prebuildSoon(3000); autoApplySoon(8000, false); } };
     } catch (e) { /* 지원하지 않는 브라우저 */ }
   }
 
   init();
   prebuildSoon(4000);
+  autoApplySoon(15000, false);
 })();
