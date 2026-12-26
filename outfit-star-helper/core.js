@@ -725,7 +725,7 @@
     return sheetCall(cfg, { action: 'sync', since: cfg.lastRenameAt || 0 });
   }
   // 라인시트에서 이름이 바뀐 제품의 미로 제품명(시즌 보드·착장안 전부)을 새 이름으로 바꿔요.
-  async function applyRenames(renames) {
+  async function applyRenames(renames, cfg) {
     if (!renames || !renames.length) return 0;
     const texts = await api.get({ type: 'text' });
     const byName = new Map();
@@ -741,7 +741,30 @@
       for (const t of list) {
         const visible = strip(t.content);
         t.content = t.content.indexOf(visible) >= 0 ? t.content.replace(visible, rn.new) : '<p><strong>' + rn.new + '</strong></p>';
-        try { await api.sync(t); changed++; } catch (e) { console.error(e); }
+        try { await api.sync(t); changed++; } catch (e) { console.error(e); continue; }
+        // 이름이 길어져 두 줄이 되면 한 줄로 다시 맞춰요.
+        try {
+          let m = await api.getById(t.id);
+          const fs = (m.style && m.style.fontSize) || 36;
+          if (m.height <= fs * 1.6) continue;
+          const fc = cfg && cfg.frames && cfg.frames[m.parentId];
+          if (fc && fc.kind === 'outfit' && m.groupId) {
+            // 착장안: 칸 너비 안에서 한 줄이 되게 글씨를 줄이고 칸 가운데로 다시 맞춰요.
+            const img = (await api.groupItems(await api.getById(m.groupId))).find((x) => x.type === 'image');
+            if (img) { await snapToCell(await api.getById(img.id), cfg); continue; }
+          }
+          // 시즌 보드: 글씨 상자를 넓혀 한 줄로 (위쪽 가장자리는 그대로)
+          const top = m.y - m.height / 2;
+          let need = 0;
+          for (const ch of strip(m.content)) need += /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/.test(ch) ? fs * 0.75 : fs * 0.58;
+          for (let k = 0; k < 4 && m.height > fs * 1.6; k++) {
+            m.width = Math.ceil((need + fs * 0.8) * (1 + 0.12 * k));
+            await api.sync(m);
+            m = await api.getById(m.id);
+          }
+          m.y = top + m.height / 2;
+          await api.sync(m);
+        } catch (e) { console.error(e); }
       }
       if (list.length) { byName.delete(normName(rn.old)); byName.set(normName(rn.new), list); }
     }

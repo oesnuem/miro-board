@@ -210,7 +210,7 @@
         try {
           const sy = await C.sheetSync(cfg);
           if (sy && sy.renames && sy.renames.length) {
-            const n = await C.applyRenames(sy.renames);
+            const n = await C.applyRenames(sy.renames, cfg);
             cfg.lastRenameAt = sy.now || Date.now();
             await C.saveConfig(cfg);
             index = null;

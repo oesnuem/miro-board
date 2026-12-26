@@ -348,7 +348,7 @@
       let n = 0;
       if (sy.renames && sy.renames.length) {
         $('lsStatus').textContent = '보드 제품명 바꾸는 중…';
-        n = await C.applyRenames(sy.renames);
+        n = await C.applyRenames(sy.renames, cfg);
         cfg.lastRenameAt = sy.now || Date.now();
         await C.saveConfig(cfg);
         broadcastChanged();
