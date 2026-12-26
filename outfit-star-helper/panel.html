@@ -64,8 +64,11 @@
 
   <div class="section">
     <h2>4. 인쇄용 PDF (원본 화질)</h2>
-    <div class="muted">착장안 흰 보드를 A4 세로 한 장씩, 사진은 올린 원본 화질 그대로 넣어 PDF로 만들어요. 미로의 PDF 저장보다 사진이 선명해요.</div>
+    <div class="muted">사진은 올린 원본 화질 그대로 넣어 PDF로 만들어요. 미로의 PDF 저장보다 사진이 선명해요.</div>
+    <div class="row">용지 <select id="pdfPaper"><option value="a3" selected>A3 가로 · 한 장에 15착장</option><option value="a4">A4 세로 · 흰 보드 1개 = 1장</option></select></div>
+    <div class="row">칸 수 <select id="pdfRows"><option value="9" selected>9칸 (아래 2칸 빼기)</option><option value="">전체 칸</option></select></div>
     <div class="row">인쇄 옵션 <select id="pdfText"><option value="none">보드 그대로</option><option value="both" selected>확대 (사진·글씨 크게)</option></select></div>
+    <div class="muted">A3는 흰 보드 여러 개를 착장 순서대로 이어 붙여 한 장에 15착장씩 넣어요(한 칸 약 2.2cm, A4보다 약 25% 커요). 아래 2칸을 빼면 그 칸에 있는 사진은 인쇄에서 빠져요.</div>
     <div class="muted">확대를 고르면 사진 둘레의 흰 여백을 잘라내고 칸에 꽉 차게 키우고, 제품명은 4.5pt로 키워 칸 너비에 맞춰 줄을 꺾어요. ⭐·🟢 같은 표시는 크기 그대로예요. 보드는 바뀌지 않아요.</div>
     <div class="row"><button id="pdfSel">선택한 착장안 보드로 만들기</button></div>
     <div class="row"><button class="primary" id="pdfSeason">3번에서 고른 시즌 착장안 전체로 만들기</button></div>
@@ -84,6 +87,14 @@
     <div class="muted">사진을 틀 크기로 맞추면서 보드 안 간격과 보드(프레임) 크기도 같은 비율로 바꾸고, 커진 보드가 옆·아래 보드와 겹치면 그 보드들을 밀어서 다시 배치해요. 새 시즌 보드를 처음 정리할 때 한 번 쓰면 돼요.</div>
     <div id="tidyStatus" class="muted"></div>
     <div id="tidyResults"></div>
+  </div>
+
+  <div class="section">
+    <h2>6. 아더컬러 · 같이 쓴 제품</h2>
+    <div class="muted">착장안에 제품을 넣으면, 같은 제품의 다른 컬러(아직 착장에 안 쓴 것 먼저)와 그 제품과 같은 착장에 스타일링된 제품을 여기에 보여 줘요. 착장안 사진을 선택하고 아래 버튼을 눌러도 돼요.</div>
+    <div class="row"><button id="suggestSel">선택한 착장안 사진으로 보기</button><button id="suggestClear">목록 비우기</button></div>
+    <div id="suggestStatus" class="muted"></div>
+    <div id="suggestList"></div>
   </div>
 
   <script>

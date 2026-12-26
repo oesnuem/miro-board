@@ -152,6 +152,69 @@
     if (unknown.length && cfg.notifyUnknown) notify('출처 보드에서 찾지 못한 사진 ' + unknown.length + '장이 있어요. (패널에서 확인)', true);
     const future = newOs.filter((o) => o.entry && o.entry.role === 'future');
     if (future.length) notify(season + '보다 나중 시즌 제품 ' + future.length + '장이 들어갔어요. 확인해 주세요.', true);
+
+    // 실물 복제 탭: 방금 착장에 쓴 제품을 회색 처리해요.
+    try {
+      const r = await C.syncCopies(idx, fps, false);
+      if (r.added) notify('실물 복제 탭에서 ' + r.added + '개를 "착장 사용"으로 표시했어요.');
+    } catch (e) { console.error(e); }
+
+    // 아더컬러·같이 쓴 제품: 패널 6번에서 볼 수 있게 저장하고 알려 줘요.
+    try {
+      const sugs = [];
+      for (const o of newOs) {
+        const sg = await C.suggestFor(o, idx, res);
+        if (sg && (sg.others.length || sg.together.length)) sugs.push(sg);
+      }
+      if (sugs.length) {
+        let list = [];
+        try { list = JSON.parse(localStorage.getItem('osh-suggest') || '[]'); } catch (e) { /* 무시 */ }
+        list = [...sugs, ...list.filter((q) => !sugs.some((n) => n.itemId === q.itemId))].slice(0, 12);
+        localStorage.setItem('osh-suggest', JSON.stringify(list));
+        const sg = sugs[0];
+        const unusedN = sg.others.filter((q) => !q.used).length;
+        const bits = [];
+        if (unusedN) bits.push('아직 안 쓴 다른 컬러 ' + unusedN + '개');
+        if (sg.together.length) bits.push('같이 쓴 제품 ' + sg.together.length + '개');
+        if (bits.length) notify(sg.name + ': ' + bits.join(' · ') + ' (패널 6번에서 보기)');
+      }
+    } catch (e) { console.error(e); }
+  }
+
+  // ---------- 제품명만 쓰면 사진 끌어오기 ----------
+  // 착장안에 제품명(예: 브리즈울롤넥탑_red)을 정확히 쓰면, 그 제품 사진을 글씨 위에 넣어요.
+  const namePending = new Set();
+  const nameDone = new Set();
+  let nameTimer = null;
+  function queueName(ids) {
+    ids.forEach((id) => { if (!nameDone.has(id)) namePending.add(id); });
+    clearTimeout(nameTimer);
+    nameTimer = setTimeout(processName, 2500); // 다 쓸 때까지 잠깐 기다려요
+  }
+  async function processName() {
+    if (busy) { nameTimer = setTimeout(processName, 1500); return; }
+    const ids = [...namePending];
+    namePending.clear();
+    if (!ids.length) return;
+    try {
+      me = me || (await whoAmI());
+      const cfg = await C.getConfig();
+      const texts = (await C.api.get({ id: ids })).filter((t) => t.type === 'text' && isMine(t) &&
+        cfg.frames[t.parentId] && cfg.frames[t.parentId].kind === 'outfit' && C.strip(t.content).includes('_'));
+      if (!texts.length) return;
+      const idx = await ensureIndex(cfg);
+      for (const t of texts) {
+        // 이미 사진 아래에 달린 제품명이면 건너뛰어요.
+        const frame = await C.api.getById(t.parentId);
+        const sibs = (await C.api.get({ id: frame.childrenIds })).filter((k) => k.type === 'image' && k.x != null);
+        const above = sibs.some((im) => Math.abs(im.x - t.x) < im.width * 0.6 && t.y - (im.y + im.height / 2) > -20 && t.y - (im.y + im.height / 2) < 250);
+        if (above) { nameDone.add(t.id); continue; }
+        const r = await C.placeFromName(t, idx);
+        if (r) nameDone.add(t.id); // 못 찾으면 고쳐 쓸 때 다시 찾아요
+        if (r) notify('"' + r.name + '" 사진을 넣었어요.');
+        else notify('"' + C.strip(t.content) + '"와 같은 제품명을 시즌 보드에서 찾지 못했어요.', true);
+      }
+    } catch (e) { console.error(e); dbg('processName 오류: ' + (e && e.message)); }
   }
 
   async function processPending() {
@@ -273,6 +336,8 @@
     miro.board.ui.on('items:create', (ev) => {
       const created = (ev.items || []).filter((i) => i.type === 'image' || i.type === 'text');
       if (created.length) queueTidy(created.map((i) => i.id), 8000);
+      const ts = (ev.items || []).filter((i) => i.type === 'text');
+      if (ts.length) queueName(ts.map((i) => i.id));
       queueOutfit(ev.items);
     });
     // 제품을 끌어다 착장안으로 옮겼을 때(새로 만든 게 아니라 이동)도 처리하고,
@@ -281,6 +346,8 @@
       miro.board.ui.on('experimental:items:update', (ev) => {
         const changed = (ev.items || []).filter((i) => i.type === 'text' || i.type === 'image');
         if (changed.length) queueTidy(changed.map((i) => i.id), 8000);
+        const ts = (ev.items || []).filter((i) => i.type === 'text');
+        if (ts.length) queueName(ts.map((i) => i.id));
         queueOutfit(ev.items);
       });
     } catch (e) { /* 지원하지 않음 */ }

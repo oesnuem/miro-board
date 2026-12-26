@@ -22,6 +22,7 @@
     carry:   { label: '캐리재촬영',    rule: '항상 ⭐',                       needsSeason: false },
     prev:    { label: '이전시즌 의류', rule: '항상 이전시즌 태그',            needsSeason: false },
     exclude: { label: '기존 ACC',      rule: '표시 없음',                     needsSeason: false },
+    copy:    { label: '실물 복제',     rule: '착장에 쓰면 회색 처리',          needsSeason: false },
   };
   // 착장안 시즌을 기준으로 판단한 결과
   const ROLES = {
@@ -122,6 +123,10 @@
     getById: (id) => call(50, () => miro.board.getById(id)),
     dataUrl: (img) => call(200, () => img.getDataUrl('preview')),
     createText: (o) => call(50, () => miro.board.createText(o)),
+    createShape: (o) => call(50, () => miro.board.createShape(o)),
+    createImage: (o) => call(500, () => miro.board.createImage(o)),
+    remove: (it) => call(50, () => miro.board.remove(it)),
+    original: (img) => call(500, () => img.getDataUrl('original')),
     groupItems: (g) => call(50, () => g.getItems()),
     frameAdd: (f, it) => call(50, () => f.add(it)),
     sync: (it) => call(50, () => it.sync()),
@@ -219,6 +224,9 @@
       if (img.type !== 'image' || img.x == null || !img.width) continue;
       const bottom = img.y + img.height / 2;
       let cands = img.groupId ? (byGroup.get(img.groupId) || []) : [];
+      // 같은 그룹 안의 사진 위 태그(예: 브라운(블랙아님))는 제품명이 아니에요. 사진 아래 글씨를 먼저 써요.
+      const below = cands.filter((t) => t.y > bottom - 20);
+      if (below.length) cands = below;
       if (!cands.length) {
         cands = texts.filter((t) => Math.abs(t.x - img.x) < img.width * 0.6 && t.y > bottom - 20 && t.y < bottom + img.height * 0.5);
       }
@@ -240,6 +248,10 @@
       if (img.groupId) {
         const g = await api.getById(img.groupId);
         candidates = (await api.groupItems(g)).filter((i) => i.type === 'text' && isCaptionText(strip(i.content)));
+        const bottom = img.y + img.height / 2;
+        const below = candidates.filter((t) => t.y > bottom - 20);
+        if (below.length) candidates = below;
+        candidates.sort((a, b) => a.y - b.y);
       } else if (img.parentId) {
         const f = await api.getById(img.parentId);
         const kids = await getItems(f.childrenIds);
@@ -285,8 +297,16 @@
   // 같은 사진이 여러 보드에 있을 수 있어서 출처를 모두 기억하고, 판단은 착장안 시즌에 맞춰 합니다.
   async function buildIndex(cfg, onProgress) {
     const jobs = [];
+    const copyJobs = [];
     for (const [fid, fc] of Object.entries(cfg.frames)) {
       if (fc.kind === 'outfit') continue;
+      if (fc.kind === 'copy') {
+        // 실물 복제 탭: 출처로 쓰지 않고, 착장에 쓴 제품을 회색 처리할 때만 써요.
+        const f = await api.getById(fid).catch(() => null);
+        if (!f || f.type !== 'frame') continue;
+        (await getItems(f.childrenIds)).filter((k) => k.type === 'image').forEach((img) => copyJobs.push({ img, frame: f }));
+        continue;
+      }
       if (KINDS[fc.kind].needsSeason && !fc.season) continue;
       const f = await api.getById(fid).catch(() => null);
       if (!f || f.type !== 'frame') continue;
@@ -303,6 +323,23 @@
       if (!index.has(fp)) index.set(fp, { fp, sources: [] });
       index.get(fp).sources.push({ kind: j.kind, order: j.order, sourceId: j.img.id });
     });
+    // 실물 복제 탭 사진: 지문 -> [{ img, frame }]
+    const cfps = await pmap(copyJobs, 8, (j) => fingerprint(j.img));
+    index.copies = new Map();
+    copyJobs.forEach((j, k) => {
+      const fp = cfps[k];
+      if (!fp) return;
+      if (!index.copies.has(fp)) index.copies.set(fp, []);
+      index.copies.get(fp).push(j);
+    });
+    // 제품명으로 찾기: 정규화한 이름 -> 지문 (제품명만 쓰면 사진 끌어오기, 아더컬러 찾기에 써요)
+    index.byName = new Map();
+    for (const ie of index.values()) {
+      for (const src of ie.sources) {
+        const cap = capCache.get(src.sourceId);
+        if (cap && cap.name) { const n = normName(cap.name); if (!index.byName.has(n)) index.byName.set(n, { fp: ie.fp, name: cap.name, sourceId: src.sourceId }); }
+      }
+    }
     return index;
   }
 
@@ -329,6 +366,13 @@
   }
 
   async function nameOf(sourceId) { return (await sourceCaption(sourceId)).name || ''; }
+
+  // ---------- 제품명 ----------
+  // 띄어쓰기·대소문자를 무시하고 비교해요. 예) "브리즈 울롤넥탑_Red" = "브리즈울롤넥탑_red"
+  const normName = (s) => strip(s).replace(/\s+/g, '').toLowerCase();
+  // 컬러를 뺀 제품 이름: 마지막 '_' 앞부분. 예) "브리즈울롤넥탑_red" → "브리즈울롤넥탑"
+  const baseName = (s) => { const n = normName(s); const i = n.lastIndexOf('_'); return i > 0 ? n.slice(0, i) : n; };
+  const colorOf = (s) => { const n = strip(s); const i = n.lastIndexOf('_'); return i > 0 ? n.slice(i + 1) : ''; };
 
   // ---------- 착장안 스캔 ----------
   // season을 주면 그 시즌 착장안 프레임만 봅니다.
@@ -430,6 +474,97 @@
       if (e && e.role === 'new' && !byFp.has(ie.fp)) unused.push(e);
     }
     return { season, scan, missingStar, duplicateStars, missingTag, unknown, unused, missingCaption, future };
+  }
+
+  // ---------- 아더컬러 · 같이 쓴 제품 ----------
+  // 착장안에 넣은 제품(o)에 대해:
+  //  - others: 같은 제품의 다른 컬러 (아직 착장에 안 쓴 것 먼저)
+  //  - together: 같은 제품(다른 컬러 포함)과 같은 착장(열)에 쓰인 다른 제품 = 스타일링된 하의·신발 등
+  async function suggestFor(o, index, res) {
+    if (!o.entry || !index.byName) return null;
+    const name = await nameOf(o.entry.sourceId);
+    if (!name) return null;
+    const base = baseName(name);
+    const usedFps = new Set(res.scan.images.map((x) => x.fp));
+    const others = [];
+    for (const [n, v] of index.byName) {
+      if (baseName(n) !== base || v.fp === o.fp) continue;
+      if (others.some((q) => q.fp === v.fp)) continue;
+      others.push({ name: v.name, color: colorOf(v.name), fp: v.fp, sourceId: v.sourceId, used: usedFps.has(v.fp) });
+    }
+    others.sort((a, b) => (a.used - b.used) || a.name.localeCompare(b.name));
+    // 같은 제품(모든 컬러)이 쓰인 착장 열을 찾고, 그 열의 다른 제품을 모아요.
+    const sameFps = new Set([o.fp, ...others.map((q) => q.fp)]);
+    const cols = new Set(res.scan.images.filter((x) => sameFps.has(x.fp) && x.item.id !== o.item.id).map((x) => x.frameIndex + ':' + x.col));
+    const together = [];
+    const seen = new Set();
+    for (const x of res.scan.images) {
+      if (!cols.has(x.frameIndex + ':' + x.col) || sameFps.has(x.fp) || !x.entry || seen.has(x.fp)) continue;
+      seen.add(x.fp);
+      together.push({ name: (await nameOf(x.entry.sourceId)) || '이름 없는 제품', fp: x.fp, itemId: x.item.id, sourceId: x.entry.sourceId });
+    }
+    return { at: Date.now(), name, itemId: o.item.id, others, together };
+  }
+
+  // ---------- 실물 복제 탭 회색 처리 ----------
+  const COPY_MARK = '착장 사용';
+  const isCopyMark = (it) => it.type === 'shape' && strip(it.content) === COPY_MARK;
+  // used: 착장에 쓰인 지문 집합. full=true면 착장에서 빠진 제품의 회색 덮개는 걷어내요.
+  async function syncCopies(index, usedFps, full) {
+    if (!index.copies || !index.copies.size) return { added: 0, removed: 0 };
+    const geo = makeGeo();
+    let added = 0, removed = 0;
+    const marksByFrame = new Map();
+    const marksOf = async (f) => {
+      if (!marksByFrame.has(f.id)) {
+        const fresh = await api.getById(f.id);
+        marksByFrame.set(f.id, (await getItems(fresh.childrenIds)).filter(isCopyMark));
+      }
+      return marksByFrame.get(f.id);
+    };
+    for (const [fp, list] of index.copies) {
+      const used = usedFps.has(fp);
+      if (!used && !full) continue;
+      for (const { img, frame } of list) {
+        const marks = await marksOf(frame);
+        const near = marks.filter((m) => Math.abs(m.x - img.x) < img.width * 0.3 && Math.abs(m.y - img.y) < img.height * 0.3);
+        if (used && !near.length) {
+          const r = await geo.rect(img);
+          if (!r) continue;
+          const sh = await api.createShape({
+            shape: 'rectangle', content: '<p><strong>' + COPY_MARK + '</strong></p>',
+            x: r.x, y: r.y, width: r.w, height: r.h,
+            style: { fillColor: '#8a8a8a', fillOpacity: 0.6, borderOpacity: 0, color: '#ffffff', fontSize: Math.max(24, Math.round(r.w * 0.1)), textAlign: 'center', textAlignVertical: 'middle' },
+          });
+          await attachToFrame(sh, img);
+          marks.push(sh);
+          added++;
+        } else if (!used && near.length) {
+          for (const m of near) { await api.remove(m); removed++; }
+          marksByFrame.set(frame.id, marks.filter((m) => !near.includes(m)));
+        }
+      }
+    }
+    return { added, removed };
+  }
+
+  // ---------- 제품명만 쓰면 사진 끌어오기 ----------
+  // 착장안에 쓴 글씨가 시즌 보드 제품명과 정확히 같으면, 그 제품 사진(원본 화질)을 글씨 바로 위에 넣고 묶어요.
+  // 사진 지문이 원본과 같아서, 넣은 뒤에는 ⭐·이전시즌 태그·크기 맞춤이 평소처럼 돼요.
+  async function placeFromName(textItem, index) {
+    if (!index.byName) return null;
+    const hit = index.byName.get(normName(textItem.content));
+    if (!hit) return null;
+    const src = await api.getById(hit.sourceId);
+    const data = await api.original(src);
+    const geo = makeGeo();
+    const r = await geo.rect(textItem);
+    if (!r) return null;
+    const w = src.width, h = src.height;
+    const img = await api.createImage({ url: data, x: r.x, y: r.t - 30 - h / 2, width: w });
+    await attachToFrame(img, textItem);
+    try { await api.group(await getItems([img.id, textItem.id])); } catch (e) { /* 묶지 못하면 그대로 */ }
+    return { img, name: hit.name };
   }
 
   // ---------- 표시 달기 ----------
@@ -658,6 +793,7 @@
     KINDS, ROLES, DEFAULTS, STAR_CHAR, PREV_TAG_PLAIN, SEASONS,
     strip, api, sleep, parseSeason, seasonOrder, getConfig, saveConfig, outfitSeasons, detectSeason,
     fingerprint, buildIndex, pmap, classify, scanOutfits, audit, nameOf,
-    hasStar, hasTag, hasCaption, addStar, addPrevTag, joinGroup, movePrevTagAbove, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
+    hasStar, hasTag, hasCaption, addStar, addPrevTag, joinGroup, movePrevTagAbove,
+    normName, baseName, suggestFor, syncCopies, placeFromName, COPY_MARK, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
   };
 })(window);

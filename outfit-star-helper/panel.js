@@ -162,7 +162,17 @@
     html += res.unknown.map((o, k) => itemRow('사진 ' + (k + 1), o.item.id)).join('');
     html += '</ul></details>';
 
+    if (lastIndex && lastIndex.copies && lastIndex.copies.size) {
+      html += '<h2>실물 복제 탭</h2><div class="muted">착장에 쓴 제품은 회색 "착장 사용"으로 덮고, 착장에서 뺀 제품은 덮개를 걷어요.</div>' +
+        '<div class="row"><button id="syncCopies">실물 복제 탭 다시 맞추기</button></div>';
+    }
     $('results').innerHTML = html;
+    if ($('syncCopies')) $('syncCopies').onclick = async () => {
+      status('실물 복제 탭 맞추는 중…');
+      const used = new Set(res.scan.images.map((o) => o.fp).filter(Boolean));
+      const r = await C.syncCopies(lastIndex, used, true);
+      status('실물 복제 탭: 회색 처리 ' + r.added + '개 · 덮개 걷기 ' + r.removed + '개');
+    };
     if ($('fixStars')) $('fixStars').onclick = () => fix('missingStar', C.addStar, '별표');
     if ($('fixTags')) $('fixTags').onclick = () => fix('missingTag', C.addPrevTag, '이전시즌 태그');
     if ($('fixCaps')) $('fixCaps').onclick = () => fix('missingCaption', C.addCaption, '제품명');
@@ -182,14 +192,18 @@
       const mode = $('pdfText').value; // none | photo | text | both
       const textPt = (mode === 'text' || mode === 'both') ? 4.5 : null;
       const zoomPhoto = mode === 'photo' || mode === 'both';
+      const paper = $('pdfPaper').value;
+      const rows = Number($('pdfRows').value) || null;
       const r = await window.OutfitPdf.makePdf(frames, fileName, (p, pt, i, it) => {
         st.textContent = p + '/' + pt + '쪽 만드는 중 · 사진 ' + i + '/' + it;
-      }, { textPt, zoomPhoto });
+      }, { textPt, zoomPhoto, paper, rows, perPage: 15 });
       st.innerHTML = 'PDF ' + r.pages + '쪽을 만들었어요 (' + (r.size / 1048576).toFixed(1) + 'MB). 내려받기가 시작되지 않으면 ' +
         '<a href="' + r.url + '" download="' + esc(fileName) + '" target="_blank">여기를 눌러 저장</a>하거나 ' +
         '<a href="#" id="pdfOpen">새 창에서 열기</a>를 눌러 주세요.' +
         (r.stats ? '<br>사진 화질: 원본 ' + r.stats.orig + '장' + (r.stats.low ? ', <b style="color:#c00">원본을 못 받아 저화질로 넣은 사진 ' + r.stats.low + '장</b> (잠시 뒤 다시 만들어 주세요)' : '') +
-          (isFinite(r.stats.minPx) ? ' · 인쇄 해상도 최소 ' + r.stats.minPx + 'dpi' : '') : '');
+          (isFinite(r.stats.minPx) ? ' · 인쇄 해상도 최소 ' + r.stats.minPx + 'dpi' : '') +
+          (r.stats.cellMm ? '<br>한 칸 너비 약 ' + (r.stats.cellMm / 10).toFixed(1) + 'cm' : '') +
+          (r.stats.cutImages ? '<br><b style="color:#c00">아래 2칸에 있는 사진 ' + r.stats.cutImages + '장은 인쇄에서 빠졌어요.</b>' : '') : '');
       const op = document.getElementById('pdfOpen');
       if (op) op.onclick = (ev) => { ev.preventDefault(); window.open(r.url, '_blank'); };
     } catch (e) {
@@ -229,6 +243,46 @@
     }
     miro.board.notifications.showInfo(label + ' ' + n + '개를 달았어요.');
     await runAudit();
+  }
+
+  // ---------- 아더컬러 · 같이 쓴 제품 ----------
+  function renderSuggest() {
+    let list = [];
+    try { list = JSON.parse(localStorage.getItem('osh-suggest') || '[]'); } catch (e) { /* 무시 */ }
+    if (!list.length) { $('suggestList').innerHTML = '<p class="muted">아직 없어요. 착장안에 제품을 넣으면 여기에 떠요.</p>'; return; }
+    let html = '';
+    for (const sg of list) {
+      html += '<h2>' + esc(sg.name) + ' <a data-zoom="' + sg.itemId + '" style="font-weight:400;font-size:12px">보기</a></h2>';
+      if (sg.others.length) {
+        html += '<div class="muted">다른 컬러</div><ul>' + sg.others.map((q) =>
+          itemRow((q.color || q.name), q.sourceId, q.used ? '<span class="tag">착장에 있음</span>' : '<span class="tag" style="background:#fff3cd;color:#8a6d00">아직 안 씀</span>')).join('') + '</ul>';
+      }
+      if (sg.together.length) {
+        html += '<div class="muted">같은 착장에 스타일링된 제품</div><ul>' + sg.together.map((q) => itemRow(q.name, q.itemId)).join('') + '</ul>';
+      }
+    }
+    $('suggestList').innerHTML = html;
+  }
+  async function suggestSelected() {
+    const sel = (await miro.board.getSelection()).filter((i) => i.type === 'image');
+    if (!sel.length) { $('suggestStatus').textContent = '착장안 사진을 하나 선택해 주세요.'; return; }
+    try {
+      cfg = await C.getConfig();
+      const fc = cfg.frames[sel[0].parentId];
+      if (!fc || fc.kind !== 'outfit') { $('suggestStatus').textContent = '착장안 흰 보드 안의 사진을 선택해 주세요.'; return; }
+      $('suggestStatus').textContent = lastIndex ? '찾는 중…' : '시즌 보드 제품 목록 만드는 중… (처음 한 번만 30초~1분)';
+      if (!lastIndex) lastIndex = await C.buildIndex(cfg);
+      const res = await C.audit(cfg, lastIndex, fc.season);
+      const o = res.scan.images.find((x) => x.item.id === sel[0].id);
+      const sg = o ? await C.suggestFor(o, lastIndex, res) : null;
+      if (!sg) { $('suggestStatus').textContent = '이 사진의 출처 제품을 찾지 못했어요.'; return; }
+      let list = [];
+      try { list = JSON.parse(localStorage.getItem('osh-suggest') || '[]'); } catch (e) { /* 무시 */ }
+      list = [sg, ...list.filter((q) => q.itemId !== sg.itemId)].slice(0, 12);
+      localStorage.setItem('osh-suggest', JSON.stringify(list));
+      $('suggestStatus').textContent = sg.others.length || sg.together.length ? '' : '다른 컬러나 같이 쓴 제품이 없어요.';
+      renderSuggest();
+    } catch (e) { console.error(e); $('suggestStatus').textContent = '오류: ' + (e && e.message ? e.message : e); }
   }
 
   // ---------- 시즌 보드 정리 ----------
@@ -379,6 +433,10 @@
       const id = e.target.getAttribute && e.target.getAttribute('data-zoom');
       if (id) zoomTo(id);
     });
+    $('suggestSel').onclick = suggestSelected;
+    $('suggestClear').onclick = () => { localStorage.removeItem('osh-suggest'); renderSuggest(); };
+    window.addEventListener('storage', (e) => { if (e.key === 'osh-suggest') renderSuggest(); });
+    renderSuggest();
     await renderFrames();
   }
 
