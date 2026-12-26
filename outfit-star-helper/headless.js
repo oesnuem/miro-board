@@ -200,7 +200,7 @@
       const changed = lastSig !== null && sig !== lastSig;
       lastSig = sig;
       if (!force && !changed && Date.now() - (cfg.lastAutoApply || 0) < 30 * 60000) return;
-      if (Date.now() - (cfg.lastAutoApply || 0) < 3 * 60000 && !changed) return; // 다른 사람이 방금 했어요
+      if (!force && Date.now() - (cfg.lastAutoApply || 0) < 3 * 60000 && !changed) return; // 다른 사람이 방금 했어요
       const seasons = C.outfitSeasons(cfg);
       if (!seasons.length) return;
       cfg.lastAutoApply = Date.now();
@@ -238,6 +238,7 @@
       if (removed) parts.push('시즌이 지난 제품의 별표 ' + removed + '개 정리');
       if (untag) parts.push('이번 시즌 제품의 이전시즌 태그 ' + untag + '개 떼기');
       if (parts.length) notify('보드 이름(' + seasons.join(', ') + ') 기준으로 맞췄어요: ' + parts.join(', '));
+      else if (force) notify('보드 이름(' + seasons.join(', ') + ') 기준으로 확인했어요. 고칠 것이 없어요.');
     } catch (e) { console.error(e); dbg('autoApply 오류: ' + (e && e.message)); } finally { autoBusy = false; }
   }
 
@@ -456,7 +457,7 @@
     // 캡션 글씨를 고치거나 제품을 옮겼을 때 시즌 보드도 정리합니다. (미로의 실험 기능이라 없으면 건너뜀)
     try {
       miro.board.ui.on('experimental:items:update', (ev) => {
-        if ((ev.items || []).some((i) => i.type === 'frame')) autoApplySoon(5000, false);
+        if ((ev.items || []).some((i) => i.type === 'frame')) { C.resetTitles(); autoApplySoon(5000, false); }
         const changed = (ev.items || []).filter((i) => i.type === 'text' || i.type === 'image');
         if (changed.length) queueTidy(changed.map((i) => i.id), 8000);
         const ts = (ev.items || []).filter((i) => i.type === 'text');
@@ -464,10 +465,15 @@
         queueOutfit(ev.items);
       });
     } catch (e) { /* 지원하지 않음 */ }
+    // 다른 사람이(또는 다른 창에서) 프레임 제목을 바꾼 것도 1분 안에 알아채서 반영해요.
+    setInterval(() => { if (!autoBusy && !busy) { C.resetTitles(); autoApply(false); } }, 60000);
     // 패널에서 설정을 바꾸면 목록을 새로 만들도록 신호를 받습니다.
     try {
       const ch = new BroadcastChannel('outfit-star-helper');
-      ch.onmessage = (m) => { if (m.data === 'config-changed') { index = null; prebuildSoon(3000); autoApplySoon(8000, false); } };
+      ch.onmessage = (m) => {
+        if (m.data === 'config-changed') { index = null; prebuildSoon(3000); autoApplySoon(8000, false); }
+        if (m.data === 'force-apply') { C.resetTitles(); autoApplySoon(500, true); }
+      };
     } catch (e) { /* 지원하지 않는 브라우저 */ }
   }
 

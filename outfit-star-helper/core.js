@@ -1064,6 +1064,6 @@
     fingerprint, buildIndex, pmap, classify, scanOutfits, audit, nameOf,
     hasStar, hasTag, hasCaption, addStar, addPrevTag, joinGroup, movePrevTagAbove,
     normName, baseName, suggestFor, syncCopies, placeFromName, COPY_MARK,
-    lineSheetFor, sheetLineSheet, sheetMarkUsed, sheetCall, sheetSync, applyRenames, removePrevTag, parseLineSheet, sortByLineSheet, kindFromTitle, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
+    resetTitles: () => { titleCache.at = 0; }, lineSheetFor, sheetLineSheet, sheetMarkUsed, sheetCall, sheetSync, applyRenames, removePrevTag, parseLineSheet, sortByLineSheet, kindFromTitle, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
   };
 })(window);

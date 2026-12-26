@@ -601,6 +601,7 @@
     $('lsSort').onclick = lsSort;
     $('lsGray').onclick = lsGray;
     $('lsSync').onclick = lsSync;
+    $('forceApply').onclick = () => { try { new BroadcastChannel('outfit-star-helper').postMessage('force-apply'); } catch (e) { /* 무시 */ } status('보드 이름 기준으로 맞추는 중… 끝나면 알림이 떠요. (1~3분)'); };
     document.querySelectorAll('[data-hl]').forEach((b) => { b.onclick = () => hlSet(b.getAttribute('data-hl') || null); });
     $('sheetSave').onclick = () => sheetSave(false);
     $('sheetClear').onclick = () => sheetSave(true);
