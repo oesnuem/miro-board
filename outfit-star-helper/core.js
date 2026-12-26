@@ -557,30 +557,46 @@
   // 착장안에 넣은 제품(o)에 대해:
   //  - others: 같은 제품의 다른 컬러 (아직 착장에 안 쓴 것 먼저)
   //  - together: 같은 제품(다른 컬러 포함)과 같은 착장(열)에 쓰인 다른 제품 = 스타일링된 하의·신발 등
-  async function suggestFor(o, index, res) {
+  // 선택한 제품 하나에 대해: 그 제품을 쓴 모든 착장(같이 코디한 제품 포함)과, 다른 컬러의 사용 여부를 돌려줘요.
+  async function suggestFor(o, index, res, cfg) {
     if (!o.entry || !index.byName) return null;
     const name = await nameOf(o.entry.sourceId);
     if (!name) return null;
     const base = baseName(name);
-    const usedFps = new Set(res.scan.images.map((x) => x.fp));
+    const colW = (cfg && cfg.colWidth) || DEFAULTS.colWidth;
+    const offs = [];
+    let acc = 0;
+    for (const f of res.scan.frames) { offs.push(acc); acc += Math.max(1, Math.round(f.width / colW)); }
+    const outfitNo = (x) => (offs[x.frameIndex] || 0) + x.col + 1;
+    const keyOf = (x) => x.frameIndex + ':' + x.col;
+    // 다른 컬러: 썼는지, 썼다면 어느 착장인지
     const others = [];
     for (const [n, v] of index.byName) {
       if (baseName(n) !== base || v.fp === o.fp) continue;
       if (others.some((q) => q.fp === v.fp)) continue;
-      others.push({ name: v.name, color: colorOf(v.name), fp: v.fp, sourceId: v.sourceId, used: usedFps.has(v.fp) });
+      const uses = res.scan.images.filter((x) => x.fp === v.fp);
+      others.push({ name: v.name, color: colorOf(v.name), fp: v.fp, sourceId: v.sourceId, used: uses.length > 0,
+        usedIn: uses.map((x) => ({ no: outfitNo(x), itemId: x.item.id })) });
     }
     others.sort((a, b) => (a.used - b.used) || a.name.localeCompare(b.name));
-    // 같은 제품(모든 컬러)이 쓰인 착장 열을 찾고, 그 열의 다른 제품을 모아요.
-    const sameFps = new Set([o.fp, ...others.map((q) => q.fp)]);
-    const cols = new Set(res.scan.images.filter((x) => sameFps.has(x.fp) && x.item.id !== o.item.id).map((x) => x.frameIndex + ':' + x.col));
-    const together = [];
-    const seen = new Set();
-    for (const x of res.scan.images) {
-      if (!cols.has(x.frameIndex + ':' + x.col) || sameFps.has(x.fp) || !x.entry || seen.has(x.fp)) continue;
-      seen.add(x.fp);
-      together.push({ name: (await nameOf(x.entry.sourceId)) || '이름 없는 제품', fp: x.fp, itemId: x.item.id, sourceId: x.entry.sourceId });
+    // 이 제품(같은 컬러)을 쓴 착장 전부와, 착장마다 같이 코디한 제품
+    const outfits = [];
+    const seenCols = new Set();
+    for (const u of res.scan.images.filter((x) => x.fp === o.fp)) {
+      if (seenCols.has(keyOf(u))) continue;
+      seenCols.add(keyOf(u));
+      const items = [];
+      const seen = new Set();
+      for (const x of res.scan.images) {
+        if (keyOf(x) !== keyOf(u) || x.fp === o.fp || !x.entry || seen.has(x.fp)) continue;
+        seen.add(x.fp);
+        items.push({ name: (await nameOf(x.entry.sourceId)) || '이름 없는 제품', itemId: x.item.id });
+      }
+      outfits.push({ no: outfitNo(u), itemId: u.item.id, current: keyOf(u) === keyOf(o), items });
     }
-    return { at: Date.now(), name, itemId: o.item.id, others, together };
+    outfits.sort((a, b) => a.no - b.no);
+    const together = outfits.reduce((n, q) => n + q.items.length, 0);
+    return { at: Date.now(), name, itemId: o.item.id, others, outfits, together: new Array(together).fill(0) };
   }
 
   // ---------- 실물 복제 탭 회색 처리 ----------

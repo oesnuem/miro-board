@@ -265,40 +265,45 @@
   function renderSuggest() {
     let list = [];
     try { list = JSON.parse(localStorage.getItem('osh-suggest') || '[]'); } catch (e) { /* 무시 */ }
-    if (!list.length) { $('suggestList').innerHTML = '<p class="muted">아직 없어요. 착장안에 제품을 넣으면 여기에 떠요.</p>'; return; }
-    let html = '';
-    for (const sg of list) {
-      html += '<h2>' + esc(sg.name) + ' <a data-zoom="' + sg.itemId + '" style="font-weight:400;font-size:12px">보기</a></h2>';
-      if (sg.others.length) {
-        html += '<div class="muted">다른 컬러</div><ul>' + sg.others.map((q) =>
-          itemRow((q.color || q.name), q.sourceId, q.used ? '<span class="tag">착장에 있음</span>' : '<span class="tag" style="background:#fff3cd;color:#8a6d00">아직 안 씀</span>')).join('') + '</ul>';
-      }
-      if (sg.together.length) {
-        html += '<div class="muted">같은 착장에 스타일링된 제품</div><ul>' + sg.together.map((q) => itemRow(q.name, q.itemId)).join('') + '</ul>';
-      }
+    const sg = list[0];
+    if (!sg || !sg.outfits) { $('suggestList').innerHTML = '<p class="muted">착장안에서 제품 사진을 누르면 여기에 떠요.</p>'; return; }
+    let html = '<h3>' + esc(sg.name) + ' <a data-zoom="' + sg.itemId + '" style="font-weight:400;font-size:12px">보기</a></h3>';
+    html += '<div class="muted"><b>이 제품을 쓴 착장 ' + sg.outfits.length + '개</b></div>';
+    for (const of of sg.outfits) {
+      html += '<div style="margin:6px 0 2px"><span class="tag"' + (of.current ? ' style="background:#4262ff;color:#fff"' : '') + '>착장 ' + of.no + (of.current ? ' · 선택' : '') + '</span>' +
+        '<a data-zoom="' + of.itemId + '" style="font-size:12px">보기</a></div>';
+      html += of.items.length ? '<ul>' + of.items.map((q) => itemRow(q.name, q.itemId)).join('') + '</ul>' : '<div class="muted">같이 코디한 제품이 아직 없어요.</div>';
     }
+    html += '<div class="muted" style="margin-top:10px"><b>다른 컬러</b></div>';
+    if (sg.others.length) {
+      html += '<ul>' + sg.others.map((q) => q.used
+        ? itemRow((q.color || q.name) + ' · 착장 ' + q.usedIn.map((u) => u.no).join(', '), q.usedIn[0].itemId, '<span class="tag">착장에 있음</span>')
+        : itemRow((q.color || q.name), q.sourceId, '<span class="tag" style="background:#fff3cd;color:#8a6d00">아직 안 씀</span>')).join('') + '</ul>';
+    } else html += '<div class="muted">다른 컬러가 없어요.</div>';
     $('suggestList').innerHTML = html;
   }
-  async function suggestSelected() {
+  let suggestBusy = false, suggestLast = null;
+  async function suggestSelected(auto) {
     const sel = (await miro.board.getSelection()).filter((i) => i.type === 'image');
-    if (!sel.length) { $('suggestStatus').textContent = '착장안 사진을 하나 선택해 주세요.'; return; }
+    if (sel.length !== 1) { if (!auto) $('suggestStatus').textContent = '착장안 사진을 하나 선택해 주세요.'; return; }
+    if (auto && (suggestBusy || suggestLast === sel[0].id)) return;
+    suggestBusy = true;
     try {
       cfg = await C.getConfig();
       const fc = cfg.frames[sel[0].parentId];
-      if (!fc || fc.kind !== 'outfit') { $('suggestStatus').textContent = '착장안 흰 보드 안의 사진을 선택해 주세요.'; return; }
+      if (!fc || fc.kind !== 'outfit') { if (!auto) $('suggestStatus').textContent = '착장안 흰 보드 안의 사진을 선택해 주세요.'; return; }
+      suggestLast = sel[0].id;
       $('suggestStatus').textContent = lastIndex ? '찾는 중…' : '시즌 보드 제품 목록 만드는 중… (처음 한 번만 30초~1분)';
       if (!lastIndex) lastIndex = await C.buildIndex(cfg);
       const res = await C.audit(cfg, lastIndex, fc.season);
       const o = res.scan.images.find((x) => x.item.id === sel[0].id);
-      const sg = o ? await C.suggestFor(o, lastIndex, res) : null;
+      const sg = o ? await C.suggestFor(o, lastIndex, res, cfg) : null;
       if (!sg) { $('suggestStatus').textContent = '이 사진의 출처 제품을 찾지 못했어요.'; return; }
-      let list = [];
-      try { list = JSON.parse(localStorage.getItem('osh-suggest') || '[]'); } catch (e) { /* 무시 */ }
-      list = [sg, ...list.filter((q) => q.itemId !== sg.itemId)].slice(0, 12);
-      localStorage.setItem('osh-suggest', JSON.stringify(list));
-      $('suggestStatus').textContent = sg.others.length || sg.together.length ? '' : '다른 컬러나 같이 쓴 제품이 없어요.';
+      localStorage.setItem('osh-suggest', JSON.stringify([sg]));
+      $('suggestStatus').textContent = '';
       renderSuggest();
     } catch (e) { console.error(e); $('suggestStatus').textContent = '오류: ' + (e && e.message ? e.message : e); }
+    finally { suggestBusy = false; }
   }
 
   // ---------- 라인시트 ----------
@@ -532,7 +537,9 @@
     $('lsGray').onclick = lsGray;
     $('sheetSave').onclick = () => sheetSave(false);
     $('sheetClear').onclick = () => sheetSave(true);
-    $('suggestSel').onclick = suggestSelected;
+    $('suggestSel').onclick = () => suggestSelected(false);
+    // 착장안에서 제품 사진을 누르면 바로 그 제품으로 바꿔 보여 줘요.
+    try { miro.board.ui.on('selection:update', () => suggestSelected(true)); } catch (e) { /* 무시 */ }
     $('suggestClear').onclick = () => { localStorage.removeItem('osh-suggest'); renderSuggest(); };
     window.addEventListener('storage', (e) => { if (e.key === 'osh-suggest') renderSuggest(); });
     renderSuggest();

@@ -162,24 +162,17 @@
     // 구글 시트 '컨텐츠 파트' 탭: 착장에 쓴 제품을 회색 처리해요.
     queueSheet(season, res.scan.images, false);
 
-    // 아더컬러·같이 쓴 제품: 패널 6번에서 볼 수 있게 저장하고 알려 줘요.
+    // 아더컬러·같이 쓴 제품: 방금 넣은 제품 하나만 패널 2번에 보여 줘요. (이전 제품은 지워요)
     try {
-      const sugs = [];
-      for (const o of newOs) {
-        const sg = await C.suggestFor(o, idx, res);
-        if (sg && (sg.others.length || sg.together.length)) sugs.push(sg);
-      }
-      if (sugs.length) {
-        let list = [];
-        try { list = JSON.parse(localStorage.getItem('osh-suggest') || '[]'); } catch (e) { /* 무시 */ }
-        list = [...sugs, ...list.filter((q) => !sugs.some((n) => n.itemId === q.itemId))].slice(0, 12);
-        localStorage.setItem('osh-suggest', JSON.stringify(list));
-        const sg = sugs[0];
+      const o = newOs.filter((x) => x.entry).slice(-1)[0];
+      const sg = o ? await C.suggestFor(o, idx, res, cfg) : null;
+      if (sg) {
+        localStorage.setItem('osh-suggest', JSON.stringify([sg]));
         const unusedN = sg.others.filter((q) => !q.used).length;
         const bits = [];
+        if (sg.outfits.length > 1) bits.push('이 제품을 쓴 착장 ' + sg.outfits.length + '개');
         if (unusedN) bits.push('아직 안 쓴 다른 컬러 ' + unusedN + '개');
-        if (sg.together.length) bits.push('같이 쓴 제품 ' + sg.together.length + '개');
-        if (bits.length) notify(sg.name + ': ' + bits.join(' · ') + ' (패널 6번에서 보기)');
+        if (bits.length) notify(sg.name + ': ' + bits.join(' · ') + ' (패널 2번에서 보기)');
       }
     } catch (e) { console.error(e); }
   }
