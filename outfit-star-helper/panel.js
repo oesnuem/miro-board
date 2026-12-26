@@ -15,6 +15,24 @@
     lastIndex = null;
   }
   function status(msg) { $('status').textContent = msg || ''; }
+  const curSeason = () => $('auditSeason').value || '';
+
+  // 맨 위 초록 카드: 지금 이 보드에서 무엇이 자동으로 돌아가는지 한눈에 보여 줘요.
+  function renderStatus() {
+    if (!cfg) return;
+    const season = curSeason();
+    const n = (fn) => Object.values(cfg.frames).filter(fn).length;
+    const outfit = n((v) => v.kind === 'outfit' && v.season === season);
+    const clothes = n((v) => (v.kind === 'clothes' || v.kind === 'acc') && v.season === season);
+    const ls = cfg.linesheets && cfg.linesheets[season];
+    const li = [];
+    li.push(outfit ? season + ' 착장안 흰 보드 ' + outfit + '개' : '<span class="warn">착장안 첫 흰 보드 제목을 시즌(예: 27SP)으로 달아 주세요</span>');
+    li.push(clothes ? season + ' NEW 시즌 보드 ' + clothes + '개 (의류·ACC)' : '<span class="warn">' + esc(season || '시즌') + ' 의류 보드가 없어요</span>');
+    li.push(cfg.sheetApi ? '구글 시트 라인시트 연결됨 (정렬 · 컨텐츠 파트 회색 처리)' : (ls ? '<span class="warn">구글 시트 미연결</span> · 붙여 넣은 라인시트 ' + ls.items.length + '개로 정렬만' : '<span class="warn">라인시트 없음 (3번에서 연결)</span>'));
+    $('statusList').innerHTML = li.map((x) => '<li>· ' + x + '</li>').join('');
+    $('pdfSeason').textContent = (season ? season + ' ' : '') + '착장안 전체 PDF 만들기';
+    $('lsBoardName').textContent = (season || '27SP') + ' 의류';
+  }
   function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
   async function zoomTo(id) {
@@ -189,7 +207,7 @@
       const d = new Date();
       const stamp = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
       const fileName = name + ' ' + stamp + '.pdf';
-      const mode = $('pdfText').value; // none | photo | text | both
+      const mode = (document.querySelector('input[name=pdfMode]:checked') || {}).value || 'both'; // none | both
       const textPt = (mode === 'text' || mode === 'both') ? 4.5 : null;
       const zoomPhoto = mode === 'photo' || mode === 'both';
       const r = await window.OutfitPdf.makePdf(frames, fileName, (p, pt, i, it) => {
@@ -285,15 +303,52 @@
 
   // ---------- 라인시트 ----------
   async function lsInfo() {
-    const season = (C.parseSeason($('lsSeason').value) || {}).code;
-    if (!season) { $('lsInfo').textContent = ''; return; }
+    const season = curSeason();
     cfg = await C.getConfig();
-    const items = await C.lineSheetFor(cfg, season);
     const pasted = cfg.linesheets && cfg.linesheets[season];
-    $('lsInfo').textContent = items ? (items.length + '개 · ' + (pasted ? '붙여 넣은 라인시트 (' + new Date(pasted.at).toLocaleDateString() + ')' : '기본 라인시트 파일')) : '라인시트 없음';
+    let html = '';
+    if (cfg.sheetApi) {
+      try {
+        const items = await C.sheetLineSheet(cfg, true);
+        html = '<span class="ok">✓ 구글 시트와 연결됨</span> <span class="muted">(NEW 탭 ' + items.length + '개 · 시트를 고치면 바로 반영)</span>';
+      } catch (e) {
+        html = '<span class="warn">구글 시트 연결에 실패했어요.</span> <span class="muted">' + esc(e && e.message ? e.message : e) + (pasted ? ' · 붙여 넣은 라인시트 ' + pasted.items.length + '개로 정렬해요.' : '') + '</span>';
+      }
+    } else if (pasted) {
+      html = '<span class="warn">구글 시트와 아직 연결되지 않았어요.</span> <span class="muted">붙여 넣은 라인시트 ' + pasted.items.length + '개(' + new Date(pasted.at).toLocaleDateString() + ')로 정렬만 해요. 회색 처리는 연결해야 돼요.</span>';
+    } else {
+      html = '<span class="warn">라인시트가 아직 없어요.</span> <span class="muted">아래 "구글 시트 연결 설정"을 열어 주세요.</span>';
+    }
+    $('lsInfo').innerHTML = html;
+    renderStatus();
+  }
+  async function sheetSave(clear) {
+    const v = clear ? '' : $('sheetApi').value.trim();
+    if (!clear && !/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec(\?.*)?$/.test(v)) { $('lsStatus').textContent = '연결 주소는 https://script.google.com/macros/s/…/exec?key=… 모양이어야 해요.'; return; }
+    cfg = await C.getConfig();
+    cfg.sheetApi = v;
+    await C.saveConfig(cfg);
+    broadcastChanged();
+    $('sheetApi').value = '';
+    $('lsStatus').textContent = clear ? '연결을 끊었어요.' : '연결을 저장했어요.';
+    await lsInfo();
+  }
+  async function lsGray() {
+    cfg = await C.getConfig();
+    if (!cfg.sheetApi) { $('lsStatus').textContent = '구글 시트와 연결해야 회색 처리를 할 수 있어요.'; return; }
+    try {
+      $('lsStatus').textContent = lastIndex ? '착장안 확인 중…' : '시즌 보드 제품 목록 만드는 중… (처음 한 번만 30초~1분)';
+      if (!lastIndex) lastIndex = await C.buildIndex(cfg);
+      const images = [];
+      for (const s of C.outfitSeasons(cfg)) images.push(...(await C.audit(cfg, lastIndex, s)).scan.images);
+      $('lsStatus').textContent = '구글 시트에 반영 중…';
+      const r = await C.sheetMarkUsed(cfg, lastIndex, images, true);
+      $('lsStatus').textContent = '컨텐츠 파트 탭: 새로 회색 처리 ' + (r.grayed || 0) + '개 · 회색 걷기 ' + (r.restored || 0) + '개 (지금 회색 ' + (r.total || 0) + '개)' +
+        (r.notFound && r.notFound.length ? ' · 시트에서 못 찾은 제품 ' + r.notFound.length + '개' : '');
+    } catch (e) { console.error(e); $('lsStatus').textContent = '오류: ' + (e && e.message ? e.message : e); }
   }
   async function lsSave() {
-    const season = (C.parseSeason($('lsSeason').value) || {}).code;
+    const season = curSeason();
     if (!season) { $('lsStatus').textContent = '시즌을 27SP처럼 입력해 주세요.'; return; }
     const items = C.parseLineSheet($('lsText').value);
     if (!items.length) { $('lsStatus').textContent = '제품명·컬러 열을 찾지 못했어요. 머리글(Name, Color)까지 같이 복사해 주세요.'; return; }
@@ -307,7 +362,7 @@
     await lsInfo();
   }
   async function lsSort() {
-    const season = (C.parseSeason($('lsSeason').value) || {}).code;
+    const season = curSeason();
     if (!season) { $('lsStatus').textContent = '시즌을 27SP처럼 입력해 주세요.'; return; }
     cfg = await C.getConfig();
     const items = await C.lineSheetFor(cfg, season);
@@ -471,16 +526,19 @@
       const id = e.target.getAttribute && e.target.getAttribute('data-zoom');
       if (id) zoomTo(id);
     });
-    $('lsSeason').value = (C.outfitSeasons(cfg)[0] || '');
-    $('lsSeason').onchange = lsInfo;
+    $('auditSeason').onchange = () => { renderStatus(); lsInfo(); };
     $('lsSave').onclick = lsSave;
     $('lsSort').onclick = lsSort;
-    lsInfo();
+    $('lsGray').onclick = lsGray;
+    $('sheetSave').onclick = () => sheetSave(false);
+    $('sheetClear').onclick = () => sheetSave(true);
     $('suggestSel').onclick = suggestSelected;
     $('suggestClear').onclick = () => { localStorage.removeItem('osh-suggest'); renderSuggest(); };
     window.addEventListener('storage', (e) => { if (e.key === 'osh-suggest') renderSuggest(); });
     renderSuggest();
     await renderFrames();
+    renderStatus();
+    lsInfo();
   }
 
   init();

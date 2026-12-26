@@ -125,7 +125,7 @@
     let frames = normalizeFrames(c.frames);
     try { frames = applyTitles(frames, await framesWithTitles()); } catch (e) { /* 제목을 못 읽으면 저장된 지정만 */ }
     return { colWidth: Number(c.colWidth) || DEFAULTS.colWidth, frames, notifyUnknown: c.notifyUnknown !== false,
-      linesheets: c.linesheets || {}, lastAutoApply: c.lastAutoApply || 0,
+      linesheets: c.linesheets || {}, lastAutoApply: c.lastAutoApply || 0, sheetApi: c.sheetApi || '',
       autoTidy: c.autoTidy !== false,
       productBox: c.productBox === null ? null : (c.productBox && c.productBox.w && c.productBox.h ? { w: Number(c.productBox.w), h: Number(c.productBox.h) } : DEFAULTS.productBox),
       snapToCell: c.snapToCell !== false };
@@ -138,7 +138,7 @@
       if (keep && KINDS[keep.kind]) frames[id] = { kind: keep.kind, season: keep.season || null };
     }
     await miro.board.setAppData(CONFIG_KEY, { colWidth: cfg.colWidth, frames, notifyUnknown: cfg.notifyUnknown !== false,
-      linesheets: cfg.linesheets || {}, lastAutoApply: cfg.lastAutoApply || 0,
+      linesheets: cfg.linesheets || {}, lastAutoApply: cfg.lastAutoApply || 0, sheetApi: cfg.sheetApi || '',
       autoTidy: cfg.autoTidy !== false, productBox: cfg.productBox || null, snapToCell: cfg.snapToCell !== false });
   }
   // 착장안으로 지정된 시즌 목록 (최신 시즌이 먼저)
@@ -645,8 +645,48 @@
   }
 
   // ---------- 라인시트 순서로 시즌 보드 정렬 ----------
-  // 라인시트 목록: 패널에서 붙여 넣어 보드에 저장한 것만 써요. (회사 자료라 공개 저장소에는 올리지 않아요)
+  // ---------- 구글 시트 연결 ----------
+  // 라인시트(구글 시트)에 붙인 연결 주소(Apps Script 웹앱)로 라인시트를 읽고, 컨텐츠 파트 탭을 회색 처리해요.
+  // 연결 주소는 이 미로 보드 안에만 저장해요. (회사 자료라 공개 저장소에는 아무것도 올리지 않아요)
+  const sheetCache = { at: 0, url: '', items: null };
+  async function sheetCall(cfg, body) {
+    if (!cfg.sheetApi) return null;
+    const u = new URL(cfg.sheetApi);
+    const key = u.searchParams.get('key') || '';
+    u.search = '';
+    // 본문을 text/plain으로 보내야 브라우저가 사전 확인 요청 없이 Apps Script로 보낼 수 있어요.
+    const r = await fetch(u.toString(), { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ key }, body)) });
+    const j = await r.json();
+    if (j && j.error) throw new Error('구글 시트 연결: ' + j.error);
+    return j;
+  }
+  async function sheetLineSheet(cfg, force) {
+    if (!cfg.sheetApi) return null;
+    if (!force && sheetCache.items && sheetCache.url === cfg.sheetApi && Date.now() - sheetCache.at < 5 * 60000) return sheetCache.items;
+    const j = await sheetCall(cfg, { action: 'linesheet' });
+    const items = [];
+    for (const it of (j && j.items) || []) {
+      for (const color of String(it.color || '').split(/[\/,]/).map((x) => x.trim()).filter(Boolean)) items.push({ no: it.no || '', name: it.name, color });
+      if (!String(it.color || '').trim()) items.push({ no: it.no || '', name: it.name, color: '' });
+    }
+    sheetCache.at = Date.now(); sheetCache.url = cfg.sheetApi; sheetCache.items = items;
+    return items;
+  }
+  // 착장안에 쓴 제품을 구글 시트 '컨텐츠 파트' 탭에서 회색 처리해요. full이면 착장에서 뺀 제품의 회색도 걷어요.
+  async function sheetMarkUsed(cfg, index, images, full) {
+    if (!cfg.sheetApi || !index || !index.byName) return null;
+    const byFp = new Map();
+    for (const [n, v] of index.byName) if (!byFp.has(v.fp)) byFp.set(v.fp, n);
+    const used = [...new Set(images.map((o) => byFp.get(o.fp)).filter(Boolean))];
+    if (!used.length && !full) return { grayed: 0, restored: 0 };
+    return sheetCall(cfg, { action: 'mark', used, full: !!full });
+  }
+
+  // 라인시트 목록: 구글 시트 연결이 있으면 시트에서 바로 읽고, 없거나 못 읽으면 패널에서 붙여 넣은 것을 써요.
   async function lineSheetFor(cfg, season) {
+    if (cfg.sheetApi) {
+      try { const items = await sheetLineSheet(cfg); if (items && items.length) return items; } catch (e) { console.error(e); }
+    }
     const pasted = cfg.linesheets && cfg.linesheets[season];
     return pasted && pasted.items && pasted.items.length ? pasted.items : null;
   }
@@ -953,6 +993,6 @@
     fingerprint, buildIndex, pmap, classify, scanOutfits, audit, nameOf,
     hasStar, hasTag, hasCaption, addStar, addPrevTag, joinGroup, movePrevTagAbove,
     normName, baseName, suggestFor, syncCopies, placeFromName, COPY_MARK,
-    lineSheetFor, parseLineSheet, sortByLineSheet, kindFromTitle, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
+    lineSheetFor, sheetLineSheet, sheetMarkUsed, sheetCall, parseLineSheet, sortByLineSheet, kindFromTitle, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
   };
 })(window);

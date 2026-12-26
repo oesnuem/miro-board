@@ -159,6 +159,9 @@
       if (r.added) notify('실물 복제 탭에서 ' + r.added + '개를 "착장 사용"으로 표시했어요.');
     } catch (e) { console.error(e); }
 
+    // 구글 시트 '컨텐츠 파트' 탭: 착장에 쓴 제품을 회색 처리해요.
+    queueSheet(season, res.scan.images, false);
+
     // 아더컬러·같이 쓴 제품: 패널 6번에서 볼 수 있게 저장하고 알려 줘요.
     try {
       const sugs = [];
@@ -218,6 +221,7 @@
         for (const o of res.missingStar) { await C.addStar(o); stars++; }
         for (const o of res.missingCaption) { if (await C.addCaption(o)) caps++; }
         res.scan.images.forEach((o) => handledAt.set(o.item.id, Date.now()));
+        queueSheet(season, res.scan.images, true);
       }
       const parts = [];
       if (tags) parts.push('이전시즌 태그 ' + tags + '개');
@@ -226,6 +230,31 @@
       if (removed) parts.push('시즌이 지난 제품의 별표 ' + removed + '개 정리');
       if (parts.length) notify('보드 이름(' + seasons.join(', ') + ') 기준으로 맞췄어요: ' + parts.join(', '));
     } catch (e) { console.error(e); dbg('autoApply 오류: ' + (e && e.message)); } finally { autoBusy = false; }
+  }
+
+  // ---------- 구글 시트 '컨텐츠 파트' 탭 회색 처리 ----------
+  // 시즌별로 착장에 쓴 사진을 모아 두었다가 10초 뒤 한 번에 보내요.
+  // 모든 착장안 시즌을 다 훑은 뒤(보드를 열 때)에만 '착장에서 뺀 제품의 회색 걷기'까지 해요.
+  const sheetUsed = new Map();
+  let sheetTimer = null, sheetFull = false;
+  function queueSheet(season, images, full) {
+    sheetUsed.set(season, images);
+    if (full) sheetFull = true;
+    clearTimeout(sheetTimer);
+    sheetTimer = setTimeout(processSheet, 10000);
+  }
+  async function processSheet() {
+    try {
+      const cfg = await C.getConfig();
+      if (!cfg.sheetApi) return;
+      const seasons = C.outfitSeasons(cfg);
+      const full = sheetFull && seasons.every((s) => sheetUsed.has(s));
+      sheetFull = false;
+      const images = [];
+      for (const s of seasons) images.push(...(sheetUsed.get(s) || []));
+      const r = await C.sheetMarkUsed(cfg, await ensureIndex(cfg), images, full);
+      if (r && (r.grayed || r.restored)) notify('라인시트 컨텐츠 파트 탭: 회색 처리 ' + (r.grayed || 0) + '개' + (r.restored ? ' · 회색 걷기 ' + r.restored + '개' : ''));
+    } catch (e) { console.error(e); dbg('시트 회색 처리 오류: ' + (e && e.message)); }
   }
 
   // ---------- 라인시트 순서로 정렬 ----------
