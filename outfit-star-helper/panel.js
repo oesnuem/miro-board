@@ -393,18 +393,21 @@
     try {
       const cols = await hlColumns();
       if (!cols.length) { st.textContent = '착장안에서 하이라이트할 착장의 제품(아무거나)을 먼저 선택해 주세요.'; return; }
-      let n = 0;
+      let n = 0, locked = 0;
       for (const { f, col } of cols) {
         for (const old of await hlFind(f, col)) await miro.board.remove(old);
         if (!color) { n++; continue; }
         const sh = await miro.board.createShape({ shape: 'rectangle', content: '',
           x: f.x - f.width / 2 + (col + 0.5) * cfg.colWidth, y: f.y, width: cfg.colWidth, height: f.height - 4,
           style: { fillColor: color, fillOpacity: 0.35, borderOpacity: 0, borderWidth: 1 } });
-        for (let k = 0; k < 3; k++) { try { await f.add(sh); break; } catch (e) { await new Promise((r) => setTimeout(r, 1200)); } }
+        let ok = false;
+        for (let k = 0; k < 3 && !ok; k++) { try { await f.add(sh); ok = true; } catch (e) { await new Promise((r) => setTimeout(r, 1200)); } }
+        if (!ok) { await miro.board.remove(sh); locked++; continue; } // 누가 그 흰 보드를 선택하고 있으면 잠겨서 못 붙여요
         try { await miro.board.sendToBack(sh); } catch (e) { /* 무시 */ }
         n++;
       }
       st.textContent = color ? '착장 열 ' + n + '개를 하이라이트했어요.' : '착장 열 ' + n + '개의 하이라이트를 지웠어요.';
+      if (locked) st.textContent += ' 다른 사람이 그 흰 보드를 선택하고 있어서 ' + locked + '개는 못 했어요. 선택이 풀린 뒤 다시 눌러 주세요.';
     } catch (e) { console.error(e); st.textContent = '오류: ' + (e && e.message ? e.message : e); }
   }
 
