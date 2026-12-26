@@ -418,8 +418,10 @@
     const JsPDF = await loadJsPDF();
     STATS = { orig: 0, low: 0, minPx: Infinity, cutImages: 0, pages: 0 };
     try { await document.fonts.load('700 40px "Noto Sans KR"'); } catch (e) { /* 기본 글꼴 사용 */ }
-    const paper = PAPERS[opts.paper] || PAPERS.a4;
-    const doc = new JsPDF({ orientation: paper.orientation, unit: 'mm', format: paper.format, compress: true });
+    // 용지: opts.paper가 없으면 흰 보드 모양에 맞춰 자동으로 골라요. 가로로 긴 보드(15착장) → A3 가로, 세로로 긴 보드 → A4 세로
+    const fixedPaper = PAPERS[opts.paper] || null;
+    const paperOf = (fd) => fixedPaper || (fd.frame.width > fd.frame.height ? PAPERS.a3 : PAPERS.a4);
+    let paper = fixedPaper || PAPERS.a4;
     frames = [...frames].sort((a, b) => (a.x - a.width / 2) - (b.x - b.width / 2) || (a.y - b.y));
     const fds = [];
     for (const f of frames) fds.push(await frameData(f));
@@ -427,7 +429,7 @@
     // 페이지 목록 만들기: 각 페이지 = [{ fd, reg }] 조각들
     const pages = [];
     const PAD = 20;
-    if (paper === PAPERS.a3) {
+    if (fixedPaper === PAPERS.a3 && opts.perPage) {
       const per = opts.perPage || 15;
       const colsAll = [];
       for (const fd of fds) {
@@ -444,14 +446,14 @@
           if (last && last.fd === c.fd && Math.abs(last.reg.x1 - c.c[0]) < 2) last.reg.x1 = c.c[1];
           else slices.push({ fd: c.fd, reg: { x0: c.c[0], x1: c.c[1], y0: c.y0, y1: c.y1 } });
         }
-        pages.push({ slices, cols: per });
+        pages.push({ slices, cols: per, paper: PAPERS.a3 });
       }
     } else {
       for (const fd of fds) {
         if (!fd.kids.some((k) => k.type === 'image')) continue; // 사진이 하나도 없는 빈 보드는 건너뛰어요
         const [y0, y1] = yRange(fd, opts.rows);
         const x0 = fd.cols.length ? fd.cols[0][0] : 0, x1 = fd.cols.length ? fd.cols[fd.cols.length - 1][1] : fd.frame.width;
-        pages.push({ slices: [{ fd, reg: { x0: Math.max(0, x0 - PAD), x1: Math.min(fd.frame.width, x1 + PAD), y0: Math.max(0, y0 - PAD), y1: Math.min(fd.frame.height, y1 + PAD) } }] });
+        pages.push({ paper: paperOf(fd), slices: [{ fd, reg: { x0: Math.max(0, x0 - PAD), x1: Math.min(fd.frame.width, x1 + PAD), y0: Math.max(0, y0 - PAD), y1: Math.min(fd.frame.height, y1 + PAD) } }] });
       }
     }
     // 아래 칸을 빼서 인쇄에서 빠진 사진 수 (패널에 알려 줘요)
@@ -463,24 +465,28 @@
     }
     if (!pages.length) throw new Error('인쇄할 착장이 없어요. 착장안 흰 보드에 사진이 있는지 확인해 주세요.');
 
-    // 같은 용지 안에서는 모든 페이지가 같은 배율이 되게 맞춰요(마지막 장이 덜 차도 크기가 같게).
-    const usableW = paper.w - paper.margin * 2, usableH = paper.h - paper.margin * 2;
-    let sAll = Infinity;
+    // 같은 용지끼리는 모든 페이지가 같은 배율이 되게 맞춰요(마지막 장이 덜 차도 크기가 같게).
+    const scaleOf = new Map();
     for (const pg of pages) {
-      const w = paper === PAPERS.a3 ? pg.slices[0].fd.cols.length ? (pg.slices[0].fd.cols[0][1] - pg.slices[0].fd.cols[0][0]) * pg.cols : pg.slices.reduce((a, sl) => a + sl.reg.x1 - sl.reg.x0, 0)
+      const pp = pg.paper;
+      const usableW = pp.w - pp.margin * 2, usableH = pp.h - pp.margin * 2;
+      const w = pg.cols ? (pg.slices[0].fd.cols.length ? (pg.slices[0].fd.cols[0][1] - pg.slices[0].fd.cols[0][0]) * pg.cols : pg.slices.reduce((a, sl) => a + sl.reg.x1 - sl.reg.x0, 0))
         : pg.slices.reduce((a, sl) => a + sl.reg.x1 - sl.reg.x0, 0);
       const h = Math.max(...pg.slices.map((sl) => sl.reg.y1 - sl.reg.y0));
-      sAll = Math.min(sAll, usableW / w, usableH / h);
+      scaleOf.set(pp, Math.min(scaleOf.has(pp) ? scaleOf.get(pp) : Infinity, usableW / w, usableH / h));
     }
+    const doc = new JsPDF({ orientation: pages[0].paper.orientation, unit: 'mm', format: pages[0].paper.format, compress: true });
 
     let previewUrl = null;
     for (let i = 0; i < pages.length; i++) {
       const pg = pages[i];
+      paper = pg.paper;
+      const sAll = scaleOf.get(paper);
       const page = newPage(doc, paper, i === 0);
       const totalW = pg.slices.reduce((a, sl) => a + sl.reg.x1 - sl.reg.x0, 0) * sAll;
       const h = Math.max(...pg.slices.map((sl) => sl.reg.y1 - sl.reg.y0)) * sAll;
       // A3는 착장이 같은 자리에 오도록 왼쪽부터, A4는 가운데에 놓아요.
-      let dx = paper === PAPERS.a3 ? paper.margin : (paper.w - totalW) / 2;
+      let dx = pg.cols ? paper.margin : (paper.w - totalW) / 2;
       const dy = (paper.h - h) / 2;
       for (const sl of pg.slices) {
         await drawRegion(page, sl.fd, sl.reg, dx, dy, sAll, opts, (d, t) => onProgress && onProgress(i + 1, pages.length, d, t));
@@ -490,7 +496,8 @@
       if (pv) previewUrl = pv;
     }
     STATS.pages = pages.length;
-    STATS.cellMm = Math.round((fds[0] && fds[0].cols.length ? (fds[0].cols[0][1] - fds[0].cols[0][0]) : 635) * sAll * 10) / 10;
+    STATS.cellMm = Math.round((fds[0] && fds[0].cols.length ? (fds[0].cols[0][1] - fds[0].cols[0][0]) : 635) * scaleOf.get(pages[0].paper) * 10) / 10;
+    STATS.paper = pages[0].paper === PAPERS.a3 ? 'A3 가로' : 'A4 세로';
     const blob = doc.output('blob');
     const url = URL.createObjectURL(blob);
     if (opts.noDownload) return { url, size: blob.size, pages: pages.length, blob, previewUrl, stats: STATS };
