@@ -1059,6 +1059,7 @@
       const items = await api.groupItems(g);
       if (items.every((i) => i.type === 'shape')) shapes.push(...items.filter((i) => i.x != null));
     }
+    shapes = [...new Map(shapes.map((q) => [q.id, q])).values()]; // 그룹 안 도형이 두 번 잡히지 않게
     const cols = shapes.filter((s) => s.height > frame.height * 0.5 && s.width < frame.width * 0.5)
       .map((s) => [s.x - s.width / 2, s.x + s.width / 2]).sort((a, b) => a[0] - b[0]);
     const rows = shapes.filter((s) => s.width > frame.width * 0.8 && s.height < frame.height * 0.5)
