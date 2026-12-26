@@ -338,6 +338,71 @@
     $('lsStatus').textContent = clear ? '연결을 끊었어요.' : '연결을 저장했어요.';
     await lsInfo();
   }
+  // 라인시트에서 바뀐 제품명·컬러명을 컨텐츠 파트 탭과 미로 제품명에 반영해요.
+  async function lsSync() {
+    cfg = await C.getConfig();
+    if (!cfg.sheetApi) { $('lsStatus').textContent = '구글 시트와 연결해야 쓸 수 있어요.'; return; }
+    try {
+      $('lsStatus').textContent = '라인시트 확인 중…';
+      const sy = await C.sheetSync(cfg);
+      let n = 0;
+      if (sy.renames && sy.renames.length) {
+        $('lsStatus').textContent = '보드 제품명 바꾸는 중…';
+        n = await C.applyRenames(sy.renames);
+        cfg.lastRenameAt = sy.now || Date.now();
+        await C.saveConfig(cfg);
+        broadcastChanged();
+      }
+      $('lsStatus').innerHTML = '컨텐츠 파트 탭 ' + (sy.updated || 0) + '칸 수정 · 보드 제품명 ' + n + '개 변경' +
+        (sy.renames && sy.renames.length ? '<br>' + sy.renames.slice(0, 8).map((r) => esc(r.old) + ' → ' + esc(r.new)).join('<br>') : '') +
+        (sy.mismatch ? '<br><span class="warn">라인시트와 컨텐츠 파트 탭의 제품 구성이 달라요(' + esc(sy.mismatch) + '). 컨텐츠 파트 탭을 다시 복사해 주세요.</span>' : '') +
+        (sy.skipped ? '<br><span class="warn">자동으로 못 맞춘 칸 ' + sy.skipped + '개 (순서가 바뀐 것 같아요)</span>' : '');
+    } catch (e) { console.error(e); $('lsStatus').textContent = '오류: ' + (e && e.message ? e.message : e); }
+  }
+
+  // ---------- 착장 열 하이라이트 ----------
+  // 격자가 잠겨 있어도, 선택한 제품이 있는 착장 열 전체에 색을 깔아요. (사진 뒤, 격자 위)
+  async function hlColumns() {
+    cfg = await C.getConfig();
+    const sel = await miro.board.getSelection();
+    const cols = new Map();
+    for (const it of sel) {
+      const fc = cfg.frames[it.parentId];
+      if (!fc || fc.kind !== 'outfit' || it.x == null) continue;
+      const f = await C.api.getById(it.parentId);
+      const relX = it.relativeTo === 'parent_top_left' ? it.x : it.x - (f.x - f.width / 2);
+      const col = Math.floor(relX / cfg.colWidth);
+      if (col < 0 || col >= Math.round(f.width / cfg.colWidth)) continue;
+      cols.set(f.id + ':' + col, { f, col });
+    }
+    return [...cols.values()];
+  }
+  const isHl = (k, f) => k.type === 'shape' && k.style && k.style.fillColor !== 'transparent' && k.style.fillOpacity < 0.6 &&
+    Math.abs(k.width - cfg.colWidth) < 4 && k.height > f.height * 0.9;
+  async function hlFind(f, col) {
+    const kids = await miro.board.get({ id: f.childrenIds });
+    return kids.filter((k) => isHl(k, f) && Math.floor((k.relativeTo === 'parent_top_left' ? k.x : k.x - (f.x - f.width / 2)) / cfg.colWidth) === col);
+  }
+  async function hlSet(color) {
+    const st = $('hlStatus');
+    try {
+      const cols = await hlColumns();
+      if (!cols.length) { st.textContent = '착장안에서 하이라이트할 착장의 제품(아무거나)을 먼저 선택해 주세요.'; return; }
+      let n = 0;
+      for (const { f, col } of cols) {
+        for (const old of await hlFind(f, col)) await miro.board.remove(old);
+        if (!color) { n++; continue; }
+        const sh = await miro.board.createShape({ shape: 'rectangle', content: '',
+          x: f.x - f.width / 2 + (col + 0.5) * cfg.colWidth, y: f.y, width: cfg.colWidth, height: f.height - 4,
+          style: { fillColor: color, fillOpacity: 0.35, borderOpacity: 0, borderWidth: 1 } });
+        await f.add(sh);
+        try { await miro.board.sendToBack(sh); } catch (e) { /* 무시 */ }
+        n++;
+      }
+      st.textContent = color ? '착장 열 ' + n + '개를 하이라이트했어요.' : '착장 열 ' + n + '개의 하이라이트를 지웠어요.';
+    } catch (e) { console.error(e); st.textContent = '오류: ' + (e && e.message ? e.message : e); }
+  }
+
   async function lsGray() {
     cfg = await C.getConfig();
     if (!cfg.sheetApi) { $('lsStatus').textContent = '구글 시트와 연결해야 회색 처리를 할 수 있어요.'; return; }
@@ -535,6 +600,8 @@
     $('lsSave').onclick = lsSave;
     $('lsSort').onclick = lsSort;
     $('lsGray').onclick = lsGray;
+    $('lsSync').onclick = lsSync;
+    document.querySelectorAll('[data-hl]').forEach((b) => { b.onclick = () => hlSet(b.getAttribute('data-hl') || null); });
     $('sheetSave').onclick = () => sheetSave(false);
     $('sheetClear').onclick = () => sheetSave(true);
     $('suggestSel').onclick = () => suggestSelected(false);

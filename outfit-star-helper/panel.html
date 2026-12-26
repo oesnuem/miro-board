@@ -100,8 +100,10 @@
     <ul class="muted" style="margin:0 0 6px">
       <li style="border:0;padding:2px 0;display:block">· <code id="lsBoardName">27SP 의류</code> 보드에 제품을 올리면 라인시트 NEW 탭 순서로 자동 정렬</li>
       <li style="border:0;padding:2px 0;display:block">· 착장안에 제품을 넣으면 라인시트 <b>컨텐츠 파트</b> 탭에서 회색 처리</li>
+      <li style="border:0;padding:2px 0;display:block">· 라인시트에서 제품명·컬러명이 바뀌면 컨텐츠 파트 탭과 보드 제품명도 변경 (보드를 열 때)</li>
     </ul>
     <div class="row"><button id="lsSort">지금 다시 정렬</button><button id="lsGray">회색 처리 다시 맞추기</button></div>
+    <div class="row"><button id="lsSync">라인시트에서 바뀐 제품명 반영</button></div>
     <div id="lsStatus" class="muted"></div>
     <details id="lsSetup">
       <summary class="muted">구글 시트 연결 설정</summary>
@@ -112,6 +114,20 @@
       <textarea id="lsText" rows="3" placeholder="여기에 붙여 넣기"></textarea>
       <div class="row"><button id="lsSave">붙여 넣은 라인시트 저장</button></div>
     </details>
+  </div>
+
+  <!-- 4. 착장 열 하이라이트 -->
+  <div class="card">
+    <h2><span class="num">4</span>착장 열 하이라이트</h2>
+    <div class="muted">격자가 잠겨 있어도 돼요. 하이라이트할 착장의 제품을 아무거나 선택하고 색을 누르세요. 여러 착장을 함께 선택해도 돼요.</div>
+    <div class="row">
+      <button data-hl="#fff176" style="background:#fff176">노랑</button>
+      <button data-hl="#ffb3c7" style="background:#ffb3c7">분홍</button>
+      <button data-hl="#a5d8ff" style="background:#a5d8ff">하늘</button>
+      <button data-hl="#b2f2bb" style="background:#b2f2bb">연두</button>
+      <button data-hl="">지우기</button>
+    </div>
+    <div id="hlStatus" class="muted"></div>
   </div>
 
   <!-- 가끔 쓰는 기능 -->

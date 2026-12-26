@@ -125,7 +125,7 @@
     let frames = normalizeFrames(c.frames);
     try { frames = applyTitles(frames, await framesWithTitles()); } catch (e) { /* 제목을 못 읽으면 저장된 지정만 */ }
     return { colWidth: Number(c.colWidth) || DEFAULTS.colWidth, frames, notifyUnknown: c.notifyUnknown !== false,
-      linesheets: c.linesheets || {}, lastAutoApply: c.lastAutoApply || 0, sheetApi: c.sheetApi || '',
+      linesheets: c.linesheets || {}, lastAutoApply: c.lastAutoApply || 0, sheetApi: c.sheetApi || '', lastRenameAt: c.lastRenameAt || 0,
       autoTidy: c.autoTidy !== false,
       productBox: c.productBox === null ? null : (c.productBox && c.productBox.w && c.productBox.h ? { w: Number(c.productBox.w), h: Number(c.productBox.h) } : DEFAULTS.productBox),
       snapToCell: c.snapToCell !== false };
@@ -138,7 +138,7 @@
       if (keep && KINDS[keep.kind]) frames[id] = { kind: keep.kind, season: keep.season || null };
     }
     await miro.board.setAppData(CONFIG_KEY, { colWidth: cfg.colWidth, frames, notifyUnknown: cfg.notifyUnknown !== false,
-      linesheets: cfg.linesheets || {}, lastAutoApply: cfg.lastAutoApply || 0, sheetApi: cfg.sheetApi || '',
+      linesheets: cfg.linesheets || {}, lastAutoApply: cfg.lastAutoApply || 0, sheetApi: cfg.sheetApi || '', lastRenameAt: cfg.lastRenameAt || 0,
       autoTidy: cfg.autoTidy !== false, productBox: cfg.productBox || null, snapToCell: cfg.snapToCell !== false });
   }
   // 착장안으로 지정된 시즌 목록 (최신 시즌이 먼저)
@@ -550,7 +550,15 @@
       const ms = starsOf(o, scan);
       if (ms.length) wrongStars.push({ o, marks: ms });
     }
-    return { season, scan, missingStar, duplicateStars, missingTag, unknown, unused, missingCaption, future, wrongStars };
+    // 시즌이 바뀌어 더는 이전시즌이 아닌 제품에 남아 있는 이전시즌 태그
+    const wrongTags = [];
+    for (const o of scan.images) {
+      if (!o.entry || o.entry.role === 'prev') continue;
+      const r = o.r;
+      const ts = scan.tags.filter((t) => t.r.x >= r.l - 80 && t.r.x <= r.r + 80 && t.r.y >= r.t - 200 && t.r.y <= r.b + 80);
+      if (ts.length) wrongTags.push({ o, tags: ts });
+    }
+    return { season, scan, missingStar, duplicateStars, missingTag, unknown, unused, missingCaption, future, wrongStars, wrongTags };
   }
 
   // ---------- 아더컬러 · 같이 쓴 제품 ----------
@@ -696,6 +704,36 @@
     const used = [...new Set(images.map((o) => byFp.get(o.fp)).filter(Boolean))];
     if (!used.length && !full) return { grayed: 0, restored: 0 };
     return sheetCall(cfg, { action: 'mark', used, full: !!full });
+  }
+
+  // 라인시트(첫 번째 탭)에서 바뀐 제품명·컬러명을 컨텐츠 파트 탭에 반영하게 하고, 바뀐 이름 목록을 받아요.
+  async function sheetSync(cfg) {
+    if (!cfg.sheetApi) return null;
+    return sheetCall(cfg, { action: 'sync', since: cfg.lastRenameAt || 0 });
+  }
+  // 라인시트에서 이름이 바뀐 제품의 미로 제품명(시즌 보드·착장안 전부)을 새 이름으로 바꿔요.
+  async function applyRenames(renames) {
+    if (!renames || !renames.length) return 0;
+    const texts = await api.get({ type: 'text' });
+    const byName = new Map();
+    for (const t of texts) {
+      const n = normName(t.content);
+      if (!n || n.indexOf('_') < 0) continue;
+      if (!byName.has(n)) byName.set(n, []);
+      byName.get(n).push(t);
+    }
+    let changed = 0;
+    for (const rn of renames) {
+      const list = byName.get(normName(rn.old)) || [];
+      for (const t of list) {
+        const visible = strip(t.content);
+        t.content = t.content.indexOf(visible) >= 0 ? t.content.replace(visible, rn.new) : '<p><strong>' + rn.new + '</strong></p>';
+        try { await api.sync(t); changed++; } catch (e) { console.error(e); }
+      }
+      if (list.length) { byName.delete(normName(rn.old)); byName.set(normName(rn.new), list); }
+    }
+    capCache.clear();
+    return changed;
   }
 
   // 라인시트 목록: 구글 시트 연결이 있으면 시트에서 바로 읽고, 없거나 못 읽으면 패널에서 붙여 넣은 것을 써요.
@@ -846,6 +884,22 @@
     return t;
   }
 
+  // 이전시즌 태그를 떼요. 사진과 묶여 있으면 잠시 풀었다가 나머지를 다시 묶어요.
+  async function removePrevTag(tag) {
+    try {
+      const t = await api.getById(tag.id);
+      let rest = null;
+      if (t.groupId) {
+        const g = await api.getById(t.groupId);
+        rest = (await api.groupItems(g)).filter((m) => m.id !== t.id);
+        await api.ungroup(g);
+      }
+      await api.remove(await api.getById(tag.id));
+      if (rest && rest.length > 1) await api.group(await getItems(rest.map((m) => m.id)));
+      return true;
+    } catch (e) { console.error(e); return false; }
+  }
+
   // 이미 사진 위에 얹혀 있는 이전시즌 태그를 사진 위쪽 바깥으로 옮겨요. (그룹째 옮길 수 없어서 잠시 풀었다 다시 묶어요)
   async function movePrevTagAbove(img, tag) {
     const im = await api.getById(img.id);
@@ -897,7 +951,8 @@
   async function gridOf(frame, colWidth) {
     if (gridCache.has(frame.id)) return gridCache.get(frame.id);
     const kids = await getItems(frame.childrenIds);
-    let shapes = kids.filter((k) => k.type === 'shape' && k.x != null);
+    const noFill = (k) => !(k.style && k.style.fillColor && k.style.fillColor !== 'transparent' && k.style.fillOpacity > 0); // 하이라이트 도형은 격자가 아니에요
+    let shapes = kids.filter((k) => k.type === 'shape' && k.x != null && noFill(k));
     for (const g of kids.filter((k) => k.type === 'group')) {
       const items = await api.groupItems(g);
       if (items.every((i) => i.type === 'shape')) shapes.push(...items.filter((i) => i.x != null));
@@ -1009,6 +1064,6 @@
     fingerprint, buildIndex, pmap, classify, scanOutfits, audit, nameOf,
     hasStar, hasTag, hasCaption, addStar, addPrevTag, joinGroup, movePrevTagAbove,
     normName, baseName, suggestFor, syncCopies, placeFromName, COPY_MARK,
-    lineSheetFor, sheetLineSheet, sheetMarkUsed, sheetCall, parseLineSheet, sortByLineSheet, kindFromTitle, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
+    lineSheetFor, sheetLineSheet, sheetMarkUsed, sheetCall, sheetSync, applyRenames, removePrevTag, parseLineSheet, sortByLineSheet, kindFromTitle, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
   };
 })(window);

@@ -205,11 +205,26 @@
       if (!seasons.length) return;
       cfg.lastAutoApply = Date.now();
       await C.saveConfig(cfg);
+      // 라인시트에서 바뀐 제품명·컬러명을 먼저 반영해요. (컨텐츠 파트 탭 → 미로 제품명)
+      if (cfg.sheetApi) {
+        try {
+          const sy = await C.sheetSync(cfg);
+          if (sy && sy.renames && sy.renames.length) {
+            const n = await C.applyRenames(sy.renames);
+            cfg.lastRenameAt = sy.now || Date.now();
+            await C.saveConfig(cfg);
+            index = null;
+            if (n) notify('라인시트에서 바뀐 제품명 ' + sy.renames.length + '개를 보드에 반영했어요. (글씨 ' + n + '개)');
+          }
+          if (sy && sy.mismatch) notify('라인시트와 컨텐츠 파트 탭의 제품 구성이 달라요. 컨텐츠 파트 탭을 다시 복사해 주세요.', true);
+        } catch (e) { console.error(e); dbg('라인시트 동기화 오류: ' + (e && e.message)); }
+      }
       const idx = await ensureIndex(cfg);
-      let tags = 0, stars = 0, caps = 0, removed = 0;
+      let tags = 0, stars = 0, caps = 0, removed = 0, untag = 0;
       for (const season of seasons) {
         const res = await C.audit(cfg, idx, season);
         for (const w of res.wrongStars) for (const m of w.marks) { try { await C.api.remove(m.item); removed++; } catch (e) { /* 이미 없음 */ } }
+        for (const w of res.wrongTags) for (const t of w.tags) { if (await C.removePrevTag(t.item)) untag++; }
         for (const o of res.missingTag) { await C.addPrevTag(o); tags++; if (cfg.snapToCell) { try { await C.snapToCell(await C.api.getById(o.item.id), cfg); } catch (e) { /* 무시 */ } } }
         for (const o of res.missingStar) { await C.addStar(o); stars++; }
         for (const o of res.missingCaption) { if (await C.addCaption(o)) caps++; }
@@ -221,6 +236,7 @@
       if (stars) parts.push('별표 ' + stars + '개');
       if (caps) parts.push('제품명 ' + caps + '개');
       if (removed) parts.push('시즌이 지난 제품의 별표 ' + removed + '개 정리');
+      if (untag) parts.push('이번 시즌 제품의 이전시즌 태그 ' + untag + '개 떼기');
       if (parts.length) notify('보드 이름(' + seasons.join(', ') + ') 기준으로 맞췄어요: ' + parts.join(', '));
     } catch (e) { console.error(e); dbg('autoApply 오류: ' + (e && e.message)); } finally { autoBusy = false; }
   }
