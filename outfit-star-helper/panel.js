@@ -360,48 +360,30 @@
     } catch (e) { console.error(e); $('lsStatus').textContent = '오류: ' + (e && e.message ? e.message : e); }
   }
 
-  // ---------- 촬영 순서 제안 ----------
-  async function runShoot() {
-    const st = $('shootStatus');
-    try {
-      cfg = await C.getConfig();
-      const season = curSeason();
-      if (!season) { st.textContent = '착장안 시즌을 먼저 정해 주세요.'; return; }
-      st.textContent = lastIndex ? '착장 읽는 중…' : '시즌 보드 제품 목록 만드는 중… (처음 한 번만 30초~1분)';
-      if (!lastIndex) lastIndex = await C.buildIndex(cfg);
-      const r = await C.shootOrder(cfg, lastIndex, season);
-      if (!r.count) { st.textContent = '착장이 아직 없어요.'; $('shootList').innerHTML = ''; return; }
-      const line = r.order.join(' → ');
-      let html = '<div class="muted"><b>제안 순서</b> (착장 ' + r.count + '개)</div><div id="shootLine" style="margin:4px 0;word-break:break-all">' + esc(line) + '</div>' +
-        '<div class="row"><button id="shootCopy">순서 복사</button></div>';
-      html += '<div class="muted" style="margin-top:6px"><b>하의별 묶음</b></div><ul>';
-      for (const g of r.groups) {
-        html += '<li><span class="name">' + esc(g.bottom) + '<br><span class="muted">착장 ' +
-          g.outfits.map((o) => '<a data-zoom="' + o.anchorId + '">' + o.no + '</a>').join(', ') + '</span></span></li>';
-      }
-      html += '</ul>';
-      if (r.warnings.length) html += '<div class="muted"><b class="warn">확인할 것</b></div><ul>' + r.warnings.map((w) => '<li><span class="name">' + esc(w) + '</span></li>').join('') + '</ul>';
-      $('shootList').innerHTML = html;
-      $('shootCopy').onclick = async () => {
-        const text = '[' + r.season + ' 촬영 순서 제안]\n' + line + '\n\n' + r.groups.map((g) => g.bottom + ': 착장 ' + g.outfits.map((o) => o.no).join(', ')).join('\n') +
-          (r.warnings.length ? '\n\n확인할 것\n' + r.warnings.join('\n') : '');
-        try { await navigator.clipboard.writeText(text); st.textContent = '복사했어요.'; }
-        catch (e) { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); st.textContent = '복사했어요.'; }
-      };
-      st.textContent = '';
-    } catch (e) { console.error(e); st.textContent = '오류: ' + (e && e.message ? e.message : e); }
-  }
-
   // ---------- 착장 열 하이라이트 ----------
   // 격자가 잠겨 있어도, 선택한 제품이 있는 착장 열 전체에 색을 깔아요. (사진 뒤, 격자 위)
+  // 보드를 연 직후에는 앱이 제품 목록을 만드느라 미로 요청 한도에 걸릴 수 있어요. 그럴 땐 기다렸다 다시 해요.
+  async function patient(fn) {
+    for (let k = 0; ; k++) {
+      try { return await fn(); } catch (e) {
+        if (k >= 8 || !/rate limit/i.test((e && e.message) || '')) throw e;
+        await new Promise((r) => setTimeout(r, 15000));
+      }
+    }
+  }
   async function hlColumns() {
     cfg = await C.getConfig();
-    const sel = await miro.board.getSelection();
+    const sel = await patient(() => miro.board.getSelection());
     const cols = new Map();
+    const frames = new Map();
     for (const it of sel) {
+      // 그룹으로 선택되면 그룹 자체는 위치가 없으니 건너뛰고, 그 안의 사진·글씨로 열을 찾아요.
+      if (!it || it.type === 'group' || it.type === 'frame' || typeof it.x !== 'number' || !it.parentId) continue;
       const fc = cfg.frames[it.parentId];
-      if (!fc || fc.kind !== 'outfit' || it.x == null) continue;
-      const f = await C.api.getById(it.parentId);
+      if (!fc || fc.kind !== 'outfit') continue;
+      if (!frames.has(it.parentId)) frames.set(it.parentId, await C.api.getById(it.parentId));
+      const f = frames.get(it.parentId);
+      if (!f || typeof f.x !== 'number') continue;
       const relX = it.relativeTo === 'parent_top_left' ? it.x : it.x - (f.x - f.width / 2);
       const col = Math.floor(relX / cfg.colWidth);
       if (col < 0 || col >= Math.round(f.width / cfg.colWidth)) continue;
@@ -409,38 +391,39 @@
     }
     return [...cols.values()];
   }
-  const isHl = (k, f) => k.type === 'shape' && k.style && k.style.fillColor !== 'transparent' && k.style.fillOpacity < 0.6 &&
+  const isHl = (k, f) => k && k.type === 'shape' && k.style && k.style.fillColor && k.style.fillColor !== 'transparent' && Number(k.style.fillOpacity) < 0.6 &&
     Math.abs(k.width - cfg.colWidth) < 4 && k.height > f.height * 0.9;
   async function hlFind(f, col) {
-    const left = f.x - f.width / 2;
-    const kids = await miro.board.get({ id: f.childrenIds });
-    const inFrame = kids.filter((k) => isHl(k, f) && Math.floor((k.relativeTo === 'parent_top_left' ? k.x : k.x - left) / cfg.colWidth) === col);
-    // 프레임이 잠겨 있어 프레임에 못 붙고 보드 위에 떠 있는 하이라이트도 찾아요.
-    const loose = (await miro.board.get({ type: 'shape' })).filter((k) => !k.parentId && isHl(k, f) &&
-      Math.abs(k.y - f.y) < f.height / 2 && Math.floor((k.x - left) / cfg.colWidth) === col);
-    return [...inFrame, ...loose];
+    const kids = await C.api.get({ id: f.childrenIds || [] });
+    return kids.filter((k) => isHl(k, f) && typeof k.x === 'number' &&
+      Math.floor((k.relativeTo === 'parent_top_left' ? k.x : k.x - (f.x - f.width / 2)) / cfg.colWidth) === col);
   }
   async function hlSet(color) {
     const st = $('hlStatus');
     try {
+      st.textContent = '하는 중… (보드를 연 직후에는 1분쯤 걸릴 수 있어요)';
       const cols = await hlColumns();
-      if (!cols.length) { st.textContent = '착장안에서 하이라이트할 착장의 제품(아무거나)을 먼저 선택해 주세요.'; return; }
+      if (!cols.length) { st.textContent = '착장안 흰 보드에서 하이라이트할 착장의 제품 사진을 먼저 선택해 주세요.'; return; }
       let n = 0, locked = 0;
       for (const { f, col } of cols) {
-        for (const old of await hlFind(f, col)) await miro.board.remove(old);
+        for (const old of await hlFind(f, col)) { try { await C.api.remove(old); } catch (e) { /* 이미 없음 */ } }
         if (!color) { n++; continue; }
-        const sh = await miro.board.createShape({ shape: 'rectangle', content: '',
+        const sh = await C.api.createShape({ shape: 'rectangle', content: '',
           x: f.x - f.width / 2 + (col + 0.5) * cfg.colWidth, y: f.y, width: cfg.colWidth, height: f.height - 4,
           style: { fillColor: color, fillOpacity: 0.35, borderOpacity: 0, borderWidth: 1 } });
         let ok = false;
-        for (let k = 0; k < 3 && !ok; k++) { try { await f.add(sh); ok = true; } catch (e) { await new Promise((r) => setTimeout(r, 1200)); } }
-        if (!ok) { await miro.board.remove(sh); locked++; continue; } // 누가 그 흰 보드를 선택하고 있으면 잠겨서 못 붙여요
-        try { await miro.board.sendToBack(sh); } catch (e) { /* 무시 */ }
+        for (let k = 0; k < 3 && !ok; k++) { try { await C.api.frameAdd(f, sh); ok = true; } catch (e) { await new Promise((r) => setTimeout(r, 1200)); } }
+        if (!ok) { try { await C.api.remove(sh); } catch (e) { /* 무시 */ } locked++; continue; } // 누가 그 흰 보드를 선택하고 있으면 잠겨서 못 붙여요
+        try { await patient(() => miro.board.sendToBack(sh)); } catch (e) { /* 무시 */ }
         n++;
       }
       st.textContent = color ? '착장 열 ' + n + '개를 하이라이트했어요.' : '착장 열 ' + n + '개의 하이라이트를 지웠어요.';
       if (locked) st.textContent += ' 다른 사람이 그 흰 보드를 선택하고 있어서 ' + locked + '개는 못 했어요. 선택이 풀린 뒤 다시 눌러 주세요.';
-    } catch (e) { console.error(e); st.textContent = '오류: ' + (e && e.message ? e.message : e); }
+    } catch (e) {
+      console.error(e);
+      const msg = e && e.message ? e.message : String(e);
+      st.textContent = /rate limit/i.test(msg) ? '앱이 제품 목록을 준비하느라 바빠요. 1분쯤 뒤에 다시 눌러 주세요.' : '오류: ' + msg;
+    }
   }
 
   async function lsGray() {
@@ -642,7 +625,6 @@
     $('lsSort').onclick = lsSort;
     $('lsGray').onclick = lsGray;
     $('lsSync').onclick = lsSync;
-    $('shootRun').onclick = runShoot;
     $('forceApply').onclick = () => { try { new BroadcastChannel('outfit-star-helper').postMessage('force-apply'); } catch (e) { /* 무시 */ } status('보드 이름 기준으로 맞추는 중… 끝나면 알림이 떠요. (1~3분)'); };
     document.querySelectorAll('[data-hl]').forEach((b) => { b.onclick = () => hlSet(b.getAttribute('data-hl') || null); });
     $('sheetSave').onclick = () => sheetSave(false);
