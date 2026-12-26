@@ -380,8 +380,13 @@
   const isHl = (k, f) => k.type === 'shape' && k.style && k.style.fillColor !== 'transparent' && k.style.fillOpacity < 0.6 &&
     Math.abs(k.width - cfg.colWidth) < 4 && k.height > f.height * 0.9;
   async function hlFind(f, col) {
+    const left = f.x - f.width / 2;
     const kids = await miro.board.get({ id: f.childrenIds });
-    return kids.filter((k) => isHl(k, f) && Math.floor((k.relativeTo === 'parent_top_left' ? k.x : k.x - (f.x - f.width / 2)) / cfg.colWidth) === col);
+    const inFrame = kids.filter((k) => isHl(k, f) && Math.floor((k.relativeTo === 'parent_top_left' ? k.x : k.x - left) / cfg.colWidth) === col);
+    // 프레임이 잠겨 있어 프레임에 못 붙고 보드 위에 떠 있는 하이라이트도 찾아요.
+    const loose = (await miro.board.get({ type: 'shape' })).filter((k) => !k.parentId && isHl(k, f) &&
+      Math.abs(k.y - f.y) < f.height / 2 && Math.floor((k.x - left) / cfg.colWidth) === col);
+    return [...inFrame, ...loose];
   }
   async function hlSet(color) {
     const st = $('hlStatus');
@@ -395,7 +400,7 @@
         const sh = await miro.board.createShape({ shape: 'rectangle', content: '',
           x: f.x - f.width / 2 + (col + 0.5) * cfg.colWidth, y: f.y, width: cfg.colWidth, height: f.height - 4,
           style: { fillColor: color, fillOpacity: 0.35, borderOpacity: 0, borderWidth: 1 } });
-        await f.add(sh);
+        for (let k = 0; k < 3; k++) { try { await f.add(sh); break; } catch (e) { await new Promise((r) => setTimeout(r, 1200)); } }
         try { await miro.board.sendToBack(sh); } catch (e) { /* 무시 */ }
         n++;
       }
@@ -443,6 +448,7 @@
     for (const id of ids) {
       $('lsStatus').textContent = '정렬 중…';
       const r = await C.sortByLineSheet(await C.api.getById(id), items, cfg);
+      if (r.skipped) { msg.push('제품 ' + (r.matched + r.unmatched) + '개 중 라인시트에 있는 게 ' + r.matched + '개뿐이라 정렬하지 않았어요 (다른 시즌 보드 같아요)'); continue; }
       msg.push('제품 ' + (r.matched + r.unmatched) + '개 중 ' + r.matched + '개 라인시트 순서' + (r.unmatched ? ', 라인시트에 없는 ' + r.unmatched + '개는 뒤로' : ''));
     }
     $('lsStatus').textContent = msg.join(' / ');

@@ -473,6 +473,19 @@
         }
       }
     }
+    // 프레임에 못 붙고 보드 위에 떠 있는 ⭐·이전시즌 태그(프레임이 잠겨 있을 때 생겨요)도 세고, 프레임에 다시 붙여 봐요.
+    try {
+      const loose = (await api.get({ type: 'text' })).filter((t) => !t.parentId && t.x != null &&
+        (strip(t.content).includes(STAR_CHAR) || strip(t.content) === PREV_TAG_PLAIN));
+      for (const t of loose) {
+        const f = frames.find((q) => Math.abs(t.x - q.x) <= q.width / 2 && Math.abs(t.y - q.y) <= q.height / 2);
+        if (!f) continue;
+        const w = t.width || 0, h = t.height || 0;
+        const r = { x: t.x, y: t.y, w, h, l: t.x - w / 2, t: t.y - h / 2, r: t.x + w / 2, b: t.y + h / 2 };
+        if (strip(t.content).includes(STAR_CHAR)) marks.push({ item: t, r }); else tags.push({ item: t, r });
+        api.frameAdd(f, t).catch(() => {});
+      }
+    } catch (e) { /* 못 읽으면 건너뜀 */ }
     const fps = await pmap(images, 8, (o) => fingerprint(o.item), onProgress && ((d, t) => onProgress('착장안 사진 읽는 중', d, t)));
     images.forEach((o, k) => { o.fp = fps[k]; });
     images.sort(outfitOrder);
@@ -793,6 +806,9 @@
       if (!im.groupId && cap) members = [im, cap];
       prods.push({ im, members, name, key, cur: im.y * 1e6 + im.x });
     }
+    // 이 보드 제품의 절반도 라인시트에 없으면 다른 시즌 보드로 보고 건드리지 않아요. (배치가 통째로 바뀌는 사고 방지)
+    const hit = prods.filter((p) => isFinite(p.key)).length;
+    if (!prods.length || hit < prods.length * 0.5) return { moved: 0, matched: hit, unmatched: prods.length - hit, skipped: true };
     prods.sort((a, b) => (a.key - b.key) || (a.cur - b.cur));
     const box = cfg.productBox || DEFAULTS.productBox;
     const CW = box.w + 160, CH = box.h + 260, M = 250, TOPM = 350;
@@ -824,8 +840,13 @@
     if (img.parentId && img.relativeTo === 'parent_top_left') {
       try {
         const f = await api.getById(img.parentId);
-        if (f && f.type === 'frame') await api.frameAdd(f, newItem);
-      } catch (e) { /* 프레임 밖이면 그대로 둠 */ }
+        if (f && f.type === 'frame') {
+          // 다른 사람이 그 프레임을 선택하고 있으면 잠겨서 실패해요. 잠깐씩 기다렸다 몇 번 더 해 봐요.
+          for (let k = 0; k < 4; k++) {
+            try { await api.frameAdd(f, newItem); break; } catch (e) { if (k === 3) throw e; await new Promise((r) => setTimeout(r, 1500)); }
+          }
+        }
+      } catch (e) { /* 끝내 못 붙이면 보드 위에 그대로 둬요. 다음 확인 때 프레임에 다시 붙여요 */ }
     }
   }
 
