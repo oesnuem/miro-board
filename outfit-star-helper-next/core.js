@@ -224,6 +224,9 @@
       if (img.type !== 'image' || img.x == null || !img.width) continue;
       const bottom = img.y + img.height / 2;
       let cands = img.groupId ? (byGroup.get(img.groupId) || []) : [];
+      // 같은 그룹 안의 사진 위 태그(예: 브라운(블랙아님))는 제품명이 아니에요. 사진 아래 글씨를 먼저 써요.
+      const below = cands.filter((t) => t.y > bottom - 20);
+      if (below.length) cands = below;
       if (!cands.length) {
         cands = texts.filter((t) => Math.abs(t.x - img.x) < img.width * 0.6 && t.y > bottom - 20 && t.y < bottom + img.height * 0.5);
       }
@@ -245,6 +248,10 @@
       if (img.groupId) {
         const g = await api.getById(img.groupId);
         candidates = (await api.groupItems(g)).filter((i) => i.type === 'text' && isCaptionText(strip(i.content)));
+        const bottom = img.y + img.height / 2;
+        const below = candidates.filter((t) => t.y > bottom - 20);
+        if (below.length) candidates = below;
+        candidates.sort((a, b) => a.y - b.y);
       } else if (img.parentId) {
         const f = await api.getById(img.parentId);
         const kids = await getItems(f.childrenIds);
