@@ -360,6 +360,38 @@
     } catch (e) { console.error(e); $('lsStatus').textContent = '오류: ' + (e && e.message ? e.message : e); }
   }
 
+  // ---------- 촬영 순서 제안 ----------
+  async function runShoot() {
+    const st = $('shootStatus');
+    try {
+      cfg = await C.getConfig();
+      const season = curSeason();
+      if (!season) { st.textContent = '착장안 시즌을 먼저 정해 주세요.'; return; }
+      st.textContent = lastIndex ? '착장 읽는 중…' : '시즌 보드 제품 목록 만드는 중… (처음 한 번만 30초~1분)';
+      if (!lastIndex) lastIndex = await C.buildIndex(cfg);
+      const r = await C.shootOrder(cfg, lastIndex, season);
+      if (!r.count) { st.textContent = '착장이 아직 없어요.'; $('shootList').innerHTML = ''; return; }
+      const line = r.order.join(' → ');
+      let html = '<div class="muted"><b>제안 순서</b> (착장 ' + r.count + '개)</div><div id="shootLine" style="margin:4px 0;word-break:break-all">' + esc(line) + '</div>' +
+        '<div class="row"><button id="shootCopy">순서 복사</button></div>';
+      html += '<div class="muted" style="margin-top:6px"><b>하의별 묶음</b></div><ul>';
+      for (const g of r.groups) {
+        html += '<li><span class="name">' + esc(g.bottom) + '<br><span class="muted">착장 ' +
+          g.outfits.map((o) => '<a data-zoom="' + o.anchorId + '">' + o.no + '</a>').join(', ') + '</span></span></li>';
+      }
+      html += '</ul>';
+      if (r.warnings.length) html += '<div class="muted"><b class="warn">확인할 것</b></div><ul>' + r.warnings.map((w) => '<li><span class="name">' + esc(w) + '</span></li>').join('') + '</ul>';
+      $('shootList').innerHTML = html;
+      $('shootCopy').onclick = async () => {
+        const text = '[' + r.season + ' 촬영 순서 제안]\n' + line + '\n\n' + r.groups.map((g) => g.bottom + ': 착장 ' + g.outfits.map((o) => o.no).join(', ')).join('\n') +
+          (r.warnings.length ? '\n\n확인할 것\n' + r.warnings.join('\n') : '');
+        try { await navigator.clipboard.writeText(text); st.textContent = '복사했어요.'; }
+        catch (e) { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); st.textContent = '복사했어요.'; }
+      };
+      st.textContent = '';
+    } catch (e) { console.error(e); st.textContent = '오류: ' + (e && e.message ? e.message : e); }
+  }
+
   // ---------- 착장 열 하이라이트 ----------
   // 격자가 잠겨 있어도, 선택한 제품이 있는 착장 열 전체에 색을 깔아요. (사진 뒤, 격자 위)
   async function hlColumns() {
@@ -610,6 +642,7 @@
     $('lsSort').onclick = lsSort;
     $('lsGray').onclick = lsGray;
     $('lsSync').onclick = lsSync;
+    $('shootRun').onclick = runShoot;
     $('forceApply').onclick = () => { try { new BroadcastChannel('outfit-star-helper').postMessage('force-apply'); } catch (e) { /* 무시 */ } status('보드 이름 기준으로 맞추는 중… 끝나면 알림이 떠요. (1~3분)'); };
     document.querySelectorAll('[data-hl]').forEach((b) => { b.onclick = () => hlSet(b.getAttribute('data-hl') || null); });
     $('sheetSave').onclick = () => sheetSave(false);

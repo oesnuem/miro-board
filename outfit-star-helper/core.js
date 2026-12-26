@@ -578,6 +578,64 @@
   // 착장안에 넣은 제품(o)에 대해:
   //  - others: 같은 제품의 다른 컬러 (아직 착장에 안 쓴 것 먼저)
   //  - together: 같은 제품(다른 컬러 포함)과 같은 착장(열)에 쓰인 다른 제품 = 스타일링된 하의·신발 등
+  // ---------- 촬영 순서 제안 ----------
+  // 착장을 하의(없으면 상·하의) 기준으로 묶어 촬영 순서를 제안해요. 보드는 건드리지 않아요.
+  // 같은 하의끼리 모으고, 같은 제품의 다른 컬러 하의는 이어서 놓아요. 바로 이어지는 두 착장이 같은 상의·신발을 쓰면 알려 줘요.
+  const ROW_LABELS = ['착장번호', '아우터', '상의', '상·하의', '하의', '가방', 'acc', '신발'];
+  async function shootOrder(cfg, index, season) {
+    const res = await audit(cfg, index, season);
+    const colW = cfg.colWidth || DEFAULTS.colWidth;
+    const offs = [];
+    let acc = 0;
+    for (const f of res.scan.frames) { offs.push(acc); acc += Math.max(1, Math.round(f.width / colW)); }
+    const outfits = new Map();
+    for (const o of res.scan.images) {
+      if (!o.entry) continue;
+      const f = res.scan.frames[o.frameIndex];
+      const grid = await gridOf(f, colW);
+      const y = o.r.y - (f.y - f.height / 2);
+      const row = grid.rows.findIndex((r) => y >= r[0] && y < r[1]);
+      const no = (offs[o.frameIndex] || 0) + o.col + 1;
+      if (!outfits.has(no)) outfits.set(no, { no, items: [] });
+      outfits.get(no).items.push({ row, label: ROW_LABELS[row] || '기타', name: (await nameOf(o.entry.sourceId)) || '이름 없는 제품', itemId: o.item.id });
+    }
+    const list = [...outfits.values()].sort((a, b) => a.no - b.no);
+    for (const of of list) {
+      const bottom = of.items.find((i) => i.row === 4) || of.items.find((i) => i.row === 3);
+      of.bottom = bottom ? bottom.name : '';
+      of.anchorId = (bottom || of.items[0]).itemId;
+      of.tops = of.items.filter((i) => i.row === 2).map((i) => i.name);
+      of.shoes = of.items.filter((i) => i.row === 7).map((i) => i.name);
+    }
+    // 하의별 묶음: 처음 나온 순서대로, 같은 제품(다른 컬러)은 이어서
+    const groups = [];
+    for (const of of list) {
+      let g = groups.find((q) => q.bottom === of.bottom);
+      if (!g) { g = { bottom: of.bottom, base: of.bottom ? baseName(of.bottom) : '', outfits: [] }; groups.push(g); }
+      g.outfits.push(of);
+    }
+    const ordered = [];
+    for (const g of groups) {
+      if (ordered.includes(g)) continue;
+      ordered.push(g);
+      if (g.base) for (const q of groups) if (q !== g && q.base === g.base && !ordered.includes(q)) ordered.push(q);
+    }
+    const noBottom = ordered.filter((g) => !g.bottom);
+    const withBottom = ordered.filter((g) => g.bottom);
+    const final = [...withBottom, ...noBottom];
+    const order = final.flatMap((g) => g.outfits);
+    const warnings = [];
+    for (let k = 1; k < order.length; k++) {
+      const a = order[k - 1], b = order[k];
+      const top = a.tops.find((t) => b.tops.includes(t));
+      const shoe = a.shoes.find((t) => b.shoes.includes(t));
+      if (top) warnings.push('착장 ' + a.no + ' → ' + b.no + ': 같은 상의(' + top + ')가 이어져요');
+      if (shoe) warnings.push('착장 ' + a.no + ' → ' + b.no + ': 같은 신발(' + shoe + ')이 이어져요');
+    }
+    return { season, groups: final.map((g) => ({ bottom: g.bottom || '하의 없음', outfits: g.outfits.map((o) => ({ no: o.no, anchorId: o.anchorId })) })),
+      order: order.map((o) => o.no), warnings, count: list.length };
+  }
+
   // 선택한 제품 하나에 대해: 그 제품을 쓴 모든 착장(같이 코디한 제품 포함)과, 다른 컬러의 사용 여부를 돌려줘요.
   async function suggestFor(o, index, res, cfg) {
     if (!o.entry || !index.byName) return null;
@@ -1107,7 +1165,7 @@
     strip, api, sleep, parseSeason, seasonOrder, getConfig, saveConfig, outfitSeasons, detectSeason,
     fingerprint, buildIndex, pmap, classify, scanOutfits, audit, nameOf,
     hasStar, hasTag, hasCaption, addStar, addPrevTag, joinGroup, movePrevTagAbove,
-    normName, baseName, suggestFor, syncCopies, placeFromName, COPY_MARK,
+    normName, baseName, shootOrder, suggestFor, syncCopies, placeFromName, COPY_MARK,
     resetTitles: () => { titleCache.at = 0; }, lineSheetFor, sheetLineSheet, sheetMarkUsed, sheetCall, sheetSync, applyRenames, removePrevTag, parseLineSheet, sortByLineSheet, kindFromTitle, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
   };
 })(window);
