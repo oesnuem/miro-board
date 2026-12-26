@@ -64,17 +64,81 @@
     }
     return out;
   }
+  // ---------- 보드 이름으로 종류·시즌 정하기 ----------
+  // 프레임 제목만 보고 자동으로 정해요. 패널에서 지정하지 않아도 돼요.
+  //   착장안: 제목에 '착장'이 있거나 패널에서 착장안으로 지정된 프레임. 시즌은 제목(예: 27SP)에서,
+  //           제목에 시즌이 없으면 왼쪽에 있는 착장안 중 가장 가까운 것의 시즌을 따라가요.
+  //   그 밖의 프레임: '실물 복제' → 실물 복제, '캐리' → 캐리재촬영, '기존'+'ACC' → 기존 ACC,
+  //           '기본'·'이전' → 이전시즌 의류, 시즌+ACC → NEW 시즌 ACC, 시즌만 → NEW 시즌 의류
+  function kindFromTitle(title) {
+    const t = String(title || '').replace(/\s+/g, '').toUpperCase();
+    if (!t) return null;
+    const season = parseSeason(t);
+    if (/실물복제/.test(t)) return { kind: 'copy', season: null };
+    if (/착장/.test(t)) return { kind: 'outfit', season: season ? season.code : null };
+    if (/캐리/.test(t)) return { kind: 'carry', season: null };
+    if (/기존/.test(t) && /ACC/.test(t)) return { kind: 'exclude', season: null };
+    if (/기본|이전/.test(t)) return { kind: 'prev', season: null };
+    if (season && /ACC/.test(t)) return { kind: 'acc', season: season.code };
+    if (season) return { kind: 'clothes', season: season.code };
+    return null;
+  }
+  let titleCache = { at: 0, frames: null };
+  async function framesWithTitles() {
+    if (titleCache.frames && Date.now() - titleCache.at < 20000) return titleCache.frames;
+    let frames = [];
+    try { frames = await call(50, () => miro.board.get({ type: 'frame' })); } catch (e) { frames = titleCache.frames || []; }
+    titleCache = { at: Date.now(), frames };
+    return frames;
+  }
+  function applyTitles(saved, frames) {
+    const out = { ...saved };
+    const byId = new Map(frames.map((f) => [f.id, f]));
+    // 1) 제목이 있는 프레임은 제목대로 (착장안으로 지정된 프레임은 착장안 그대로, 시즌만 제목에서)
+    for (const f of frames) {
+      const k = kindFromTitle(f.title);
+      const cur = out[f.id];
+      if (cur && cur.kind === 'outfit') {
+        const sz = parseSeason(f.title);
+        if (sz) out[f.id] = { kind: 'outfit', season: sz.code, fromTitle: true, saved: saved[f.id] };
+        continue;
+      }
+      if (k) {
+        if (k.kind === 'outfit' && !k.season && cur && cur.kind === 'outfit') continue;
+        out[f.id] = { kind: k.kind, season: k.season, fromTitle: true, saved: saved[f.id] };
+      }
+    }
+    // 2) 시즌 제목이 없는 착장안은 같은 줄 왼쪽의 가장 가까운 '제목 있는 착장안' 시즌을 따라가요.
+    const outfits = Object.entries(out).filter(([id, v]) => v.kind === 'outfit' && byId.has(id)).map(([id, v]) => ({ id, v, f: byId.get(id) }));
+    for (const o of outfits) {
+      if (o.v.fromTitle) continue;
+      const left = outfits.filter((p) => p.v.fromTitle && p.v.season && Math.abs(p.f.y - o.f.y) < o.f.height * 0.5 && p.f.x < o.f.x).sort((a, b) => b.f.x - a.f.x)[0];
+      if (left) out[o.id] = { kind: 'outfit', season: left.v.season, inherited: true, saved: saved[o.id] };
+    }
+    return out;
+  }
+
   async function getConfig() {
     let c = null;
     try { c = await miro.board.getAppData(CONFIG_KEY); } catch (e) { /* 처음엔 비어 있음 */ }
     c = c || {};
-    return { colWidth: Number(c.colWidth) || DEFAULTS.colWidth, frames: normalizeFrames(c.frames), notifyUnknown: c.notifyUnknown !== false,
+    let frames = normalizeFrames(c.frames);
+    try { frames = applyTitles(frames, await framesWithTitles()); } catch (e) { /* 제목을 못 읽으면 저장된 지정만 */ }
+    return { colWidth: Number(c.colWidth) || DEFAULTS.colWidth, frames, notifyUnknown: c.notifyUnknown !== false,
+      linesheets: c.linesheets || {}, lastAutoApply: c.lastAutoApply || 0,
       autoTidy: c.autoTidy !== false,
       productBox: c.productBox === null ? null : (c.productBox && c.productBox.w && c.productBox.h ? { w: Number(c.productBox.w), h: Number(c.productBox.h) } : DEFAULTS.productBox),
       snapToCell: c.snapToCell !== false };
   }
   async function saveConfig(cfg) {
-    await miro.board.setAppData(CONFIG_KEY, { colWidth: cfg.colWidth, frames: cfg.frames, notifyUnknown: cfg.notifyUnknown !== false,
+    titleCache.at = 0;
+    const frames = {};
+    for (const [id, v] of Object.entries(cfg.frames)) {
+      const keep = (v.fromTitle || v.inherited) ? v.saved : v; // 제목으로 정해진 건 저장하지 않고, 원래 저장돼 있던 지정만 남겨요
+      if (keep && KINDS[keep.kind]) frames[id] = { kind: keep.kind, season: keep.season || null };
+    }
+    await miro.board.setAppData(CONFIG_KEY, { colWidth: cfg.colWidth, frames, notifyUnknown: cfg.notifyUnknown !== false,
+      linesheets: cfg.linesheets || {}, lastAutoApply: cfg.lastAutoApply || 0,
       autoTidy: cfg.autoTidy !== false, productBox: cfg.productBox || null, snapToCell: cfg.snapToCell !== false });
   }
   // 착장안으로 지정된 시즌 목록 (최신 시즌이 먼저)
@@ -426,6 +490,12 @@
       m.r.x >= r.l - r.w * 0.35 && m.r.x <= r.l + r.w * 0.5 &&
       m.r.y >= r.t - r.h * 0.35 && m.r.y <= r.t + r.h * 0.4);
   }
+  function starsOf(o, scan) {
+    const r = o.r;
+    return scan.marks.filter((m) =>
+      m.r.x >= r.l - r.w * 0.35 && m.r.x <= r.l + r.w * 0.5 &&
+      m.r.y >= r.t - r.h * 0.35 && m.r.y <= r.t + r.h * 0.4);
+  }
   // 이전시즌 태그: 사진 영역(조금 넓혀서) 안에 "이전시즌" 텍스트가 있으면 달린 것으로 봅니다.
   function hasTag(o, scan) {
     const r = o.r;
@@ -473,7 +543,14 @@
       const e = classify(ie, seasonOrd);
       if (e && e.role === 'new' && !byFp.has(ie.fp)) unused.push(e);
     }
-    return { season, scan, missingStar, duplicateStars, missingTag, unknown, unused, missingCaption, future };
+    // 시즌이 바뀌어 더는 ⭐ 대상이 아닌 제품(이전시즌·태그 제외)에 남아 있는 ⭐
+    const wrongStars = [];
+    for (const o of scan.images) {
+      if (!o.entry || ROLES[o.entry.role].star) continue;
+      const ms = starsOf(o, scan);
+      if (ms.length) wrongStars.push({ o, marks: ms });
+    }
+    return { season, scan, missingStar, duplicateStars, missingTag, unknown, unused, missingCaption, future, wrongStars };
   }
 
   // ---------- 아더컬러 · 같이 쓴 제품 ----------
@@ -565,6 +642,96 @@
     await attachToFrame(img, textItem);
     try { await api.group(await getItems([img.id, textItem.id])); } catch (e) { /* 묶지 못하면 그대로 */ }
     return { img, name: hit.name };
+  }
+
+  // ---------- 라인시트 순서로 시즌 보드 정렬 ----------
+  // 라인시트 목록: 패널에서 붙여 넣은 것(보드에 저장) → 없으면 앱 폴더의 linesheet-<시즌>.json
+  const sheetCache = new Map();
+  async function lineSheetFor(cfg, season) {
+    const pasted = cfg.linesheets && cfg.linesheets[season];
+    if (pasted && pasted.items && pasted.items.length) return pasted.items;
+    if (sheetCache.has(season)) return sheetCache.get(season);
+    let items = null;
+    try {
+      const r = await fetch('linesheet-' + String(season).toLowerCase() + '.json?t=' + Date.now(), { cache: 'no-store' });
+      if (r.ok) items = (await r.json()).items || null;
+    } catch (e) { /* 없음 */ }
+    sheetCache.set(season, items);
+    return items;
+  }
+  // 라인시트 붙여넣기(엑셀/구글시트에서 복사한 표)를 [{ no, name, color }]로 바꿔요.
+  // 제품명 칸과 컬러 칸을 머리글('Name', '제품명', 'Color', '컬러')로 찾고, 컬러가 'A/B/C'면 컬러마다 한 줄로 나눠요.
+  function parseLineSheet(text) {
+    const rows = String(text || '').split(/\r?\n/).map((l) => l.split('\t'));
+    let ni = -1, ci = -1, pi = -1, start = 0;
+    for (let r = 0; r < Math.min(rows.length, 5); r++) {
+      const h = rows[r].map((x) => x.replace(/\s|:/g, '').toLowerCase());
+      const n = h.findIndex((x) => x === 'name' || x === '제품명' || x === '상품명');
+      const c = h.findIndex((x) => x === 'color' || x === '컬러' || x === '색상');
+      if (n >= 0 && c >= 0) { ni = n; ci = c; pi = h.findIndex((x) => /productno|품번|스타일코드/.test(x)); start = r + 1; break; }
+    }
+    if (ni < 0) { ni = 1; ci = 3; pi = 0; } // 머리글이 없으면 B~E열(Product no., Name, 영문명, Color)을 복사한 것으로 봐요
+    const out = [], seen = new Set();
+    for (const row of rows.slice(start)) {
+      const name = (row[ni] || '').trim();
+      if (!name) continue;
+      const colors = (row[ci] || '').split('/').map((x) => x.trim()).filter(Boolean);
+      for (const color of (colors.length ? colors : [''])) {
+        const key = normName(name) + '_' + color.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ no: pi >= 0 ? (row[pi] || '').trim() : '', name, color });
+      }
+    }
+    return out;
+  }
+  async function sortByLineSheet(frame, sheet, cfg) {
+    const pos = new Map(), basePos = new Map();
+    sheet.forEach((it, k) => {
+      const full = normName(it.name + (it.color ? '_' + it.color : ''));
+      if (!pos.has(full)) pos.set(full, k);
+      const b = normName(it.name);
+      if (!basePos.has(b)) basePos.set(b, k);
+    });
+    const kids = (await getItems(frame.childrenIds)).filter((k) => k.x != null);
+    const texts = kids.filter((k) => k.type === 'text');
+    const prods = [];
+    for (const im of kids.filter((k) => k.type === 'image')) {
+      const bottom = im.y + im.height / 2;
+      let members = [im];
+      if (im.groupId) members = kids.filter((k) => k.groupId === im.groupId);
+      const cap = (im.groupId ? members.filter((t) => t.type === 'text') : texts.filter((t) => Math.abs(t.x - im.x) < im.width * 0.6 && t.y > bottom - 20 && t.y < bottom + im.height * 0.5))
+        .filter((t) => t.y > bottom - 20 && isCaptionText(strip(t.content))).sort((a, b) => a.y - b.y)[0];
+      const name = cap ? strip(cap.content) : '';
+      const n = normName(name);
+      let key = pos.has(n) ? pos.get(n) : basePos.has(baseName(name)) ? basePos.get(baseName(name)) + 0.5 : Infinity;
+      if (!im.groupId && cap) members = [im, cap];
+      prods.push({ im, members, name, key, cur: im.y * 1e6 + im.x });
+    }
+    prods.sort((a, b) => (a.key - b.key) || (a.cur - b.cur));
+    const box = cfg.productBox || DEFAULTS.productBox;
+    const CW = box.w + 160, CH = box.h + 260, M = 250, TOPM = 350;
+    const cols = Math.max(1, Math.floor((frame.width - M * 2) / CW));
+    const needH = TOPM + Math.ceil(prods.length / cols) * CH + M;
+    if (needH > frame.height) {
+      const f = await api.getById(frame.id);
+      const top = f.y - f.height / 2;
+      f.height = needH; f.y = top + needH / 2;
+      await api.sync(f);
+    }
+    let moved = 0;
+    for (let k = 0; k < prods.length; k++) {
+      const p = prods[k];
+      const tx = M + CW * (k % cols) + CW / 2, ty = TOPM + CH * Math.floor(k / cols) + box.h / 2 + 20;
+      const dx = tx - p.im.x, dy = ty - p.im.y;
+      if (Math.abs(dx) < 3 && Math.abs(dy) < 3) continue;
+      let g = null;
+      if (p.im.groupId) { g = await api.getById(p.im.groupId); await api.ungroup(g); }
+      for (const m0 of p.members) { const m = await api.getById(m0.id); m.x += dx; m.y += dy; await api.sync(m); }
+      if (p.members.length > 1) { try { await api.group(await getItems(p.members.map((m) => m.id))); } catch (e) { /* 묶지 못함 */ } }
+      moved++;
+    }
+    return { moved, matched: prods.filter((p) => isFinite(p.key)).length, unmatched: prods.filter((p) => !isFinite(p.key)).length };
   }
 
   // ---------- 표시 달기 ----------
@@ -794,6 +961,7 @@
     strip, api, sleep, parseSeason, seasonOrder, getConfig, saveConfig, outfitSeasons, detectSeason,
     fingerprint, buildIndex, pmap, classify, scanOutfits, audit, nameOf,
     hasStar, hasTag, hasCaption, addStar, addPrevTag, joinGroup, movePrevTagAbove,
-    normName, baseName, suggestFor, syncCopies, placeFromName, COPY_MARK, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
+    normName, baseName, suggestFor, syncCopies, placeFromName, COPY_MARK,
+    lineSheetFor, parseLineSheet, sortByLineSheet, kindFromTitle, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
   };
 })(window);

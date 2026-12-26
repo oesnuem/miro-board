@@ -1,0 +1,461 @@
+{
+"source": "27SPRING Line Sheet (초안) / NEW",
+"updated": "2026-12-26",
+"items": [
+{
+"no": "CH01-JK001",
+"name": "빈티지 코튼 라이트 재킷",
+"color": "Cream"
+},
+{
+"no": "CH01-JK001",
+"name": "빈티지 코튼 라이트 재킷",
+"color": "almond beige"
+},
+{
+"no": "CH01-JK001",
+"name": "빈티지 코튼 라이트 재킷",
+"color": "Black"
+},
+{
+"no": "CH01-JK004",
+"name": "소프트 워시드 맥 코트",
+"color": "Dusty Ivory"
+},
+{
+"no": "CH01-JK004",
+"name": "소프트 워시드 맥 코트",
+"color": "Khaki Beige"
+},
+{
+"no": "CH01-JK004",
+"name": "소프트 워시드 맥 코트",
+"color": "Black"
+},
+{
+"no": "CH01-JK005",
+"name": "와플 후디 스웻집업",
+"color": "Oatmeal"
+},
+{
+"no": "CH01-JK005",
+"name": "와플 후디 스웻집업",
+"color": "Melang grey"
+},
+{
+"no": "CH01-JK006",
+"name": "소프트 더블 버튼 블루종",
+"color": "Dusty Ivory"
+},
+{
+"no": "CH01-JK006",
+"name": "소프트 더블 버튼 블루종",
+"color": "Khaki Beige"
+},
+{
+"no": "CH01-JK006",
+"name": "소프트 더블 버튼 블루종",
+"color": "Black"
+},
+{
+"no": "CH01-JK006",
+"name": "유틸리티 레더점퍼",
+"color": "black"
+},
+{
+"no": "CH01-JK006",
+"name": "유틸리티 레더점퍼",
+"color": "brown"
+},
+{
+"no": "CH01-JS002",
+"name": "논실켓 레이어드 티셔츠",
+"color": "Red"
+},
+{
+"no": "CH01-JS002",
+"name": "논실켓 레이어드 티셔츠",
+"color": "Light blue"
+},
+{
+"no": "CH01-JS002",
+"name": "논실켓 레이어드 티셔츠",
+"color": "Blue charcoal"
+},
+{
+"no": "CH01-JS002",
+"name": "논실켓 레이어드 티셔츠",
+"color": "Black"
+},
+{
+"no": "CH01-JS002",
+"name": "논실켓 롱 슬리브 티셔츠",
+"color": "White"
+},
+{
+"no": "CH01-JS002",
+"name": "논실켓 롱 슬리브 티셔츠",
+"color": "Melange grey"
+},
+{
+"no": "CH01-JS003",
+"name": "빈티지 논실켓 롱 슬리브 티셔츠",
+"color": "Beige"
+},
+{
+"no": "CH01-JS003",
+"name": "빈티지 논실켓 롱 슬리브 티셔츠",
+"color": "Blue"
+},
+{
+"no": "CH01-JS003",
+"name": "빈티지 논실켓 롱 슬리브 티셔츠",
+"color": "Purple"
+},
+{
+"no": "CH01-JS003",
+"name": "빈티지 논실켓 롱 슬리브 티셔츠",
+"color": "Charcoal"
+},
+{
+"no": "CH01-JS004",
+"name": "멜로우 하프 슬리브 스웻 셔츠",
+"color": "Oatmeal"
+},
+{
+"no": "CH01-JS004",
+"name": "멜로우 하프 슬리브 스웻 셔츠",
+"color": "Melange grey"
+},
+{
+"no": "CH01-JS004",
+"name": "멜로우 하프 슬리브 스웻 셔츠",
+"color": "Black"
+},
+{
+"no": "CH01-SH001",
+"name": "오버핏 더블 포켓 체크 셔츠",
+"color": "Dusty Beige"
+},
+{
+"no": "CH01-SH001",
+"name": "오버핏 더블 포켓 체크 셔츠",
+"color": "Sage Grey"
+},
+{
+"no": "CH01-SH001",
+"name": "오버핏 더블 포켓 체크 셔츠",
+"color": "Deep Brown"
+},
+{
+"no": "CH01-SH002",
+"name": "스트라이프 코튼 셔츠",
+"color": "Orange"
+},
+{
+"no": "CH01-SH002",
+"name": "스트라이프 코튼 셔츠",
+"color": "Blue"
+},
+{
+"no": "CH01-SH002",
+"name": "스트라이프 코튼 셔츠",
+"color": "Charcoal"
+},
+{
+"no": "CH01-KN001",
+"name": "페이퍼 브이넥 가디건",
+"color": "Black"
+},
+{
+"no": "CH01-KN001",
+"name": "페이퍼 브이넥 가디건",
+"color": "Butter"
+},
+{
+"no": "CH01-KN002",
+"name": "페이퍼 라운드 가디건",
+"color": "Ivory"
+},
+{
+"no": "CH01-KN002",
+"name": "페이퍼 라운드 가디건",
+"color": "Charcoal"
+},
+{
+"no": "CH01-KN002",
+"name": "페이퍼 라운드 가디건",
+"color": "Blue"
+},
+{
+"no": "CH01-KN002",
+"name": "페이퍼 라운드 가디건",
+"color": "Plum"
+},
+{
+"no": "CH01-KN003",
+"name": "보이핏 니트 티셔츠",
+"color": "Melange White"
+},
+{
+"no": "CH01-KN003",
+"name": "보이핏 니트 티셔츠",
+"color": "Melange Grey"
+},
+{
+"no": "CH01-KN003",
+"name": "보이핏 니트 티셔츠",
+"color": "Blue"
+},
+{
+"no": "CH01-KN003",
+"name": "보이핏 니트 티셔츠",
+"color": "Black"
+},
+{
+"no": "CH01-KN004",
+"name": "코튼 브이넥 니트",
+"color": "Melange Grey"
+},
+{
+"no": "CH01-KN004",
+"name": "코튼 브이넥 니트",
+"color": "Ivory"
+},
+{
+"no": "CH01-KN004",
+"name": "코튼 브이넥 니트",
+"color": "Black"
+},
+{
+"no": "CH01-KN005",
+"name": "페이퍼 하프 슬리브 니트",
+"color": "navy"
+},
+{
+"no": "CH01-KN005",
+"name": "페이퍼 하프 슬리브 니트",
+"color": "melange grey"
+},
+{
+"no": "CH01-KN006",
+"name": "시어 딥 브이넥 니트",
+"color": "Black"
+},
+{
+"no": "CH01-KN006",
+"name": "시어 딥 브이넥 니트",
+"color": "Charcoal"
+},
+{
+"no": "CH01-KN006",
+"name": "시어 딥 브이넥 니트",
+"color": "Ivory"
+},
+{
+"no": "CH01-KN006",
+"name": "시어 딥 브이넥 니트",
+"color": "Olive Beige"
+},
+{
+"no": "CH01-PA001",
+"name": "커브드 코튼 밴딩 팬츠",
+"color": "Dust Ivory"
+},
+{
+"no": "CH01-PA001",
+"name": "커브드 코튼 밴딩 팬츠",
+"color": "Charcoal"
+},
+{
+"no": "CH01-PA001",
+"name": "커브드 코튼 밴딩 팬츠",
+"color": "Black"
+},
+{
+"no": "CH01-PA002",
+"name": "빈티지 코튼 퍼티그 팬츠",
+"color": "Blue"
+},
+{
+"no": "CH01-PA002",
+"name": "빈티지 코튼 퍼티그 팬츠",
+"color": "Almond Beige"
+},
+{
+"no": "CH01-PA002",
+"name": "빈티지 코튼 퍼티그 팬츠",
+"color": "Charcoal"
+},
+{
+"no": "CH01-PA004",
+"name": "썸머울 스트링 트라우저",
+"color": "Beige"
+},
+{
+"no": "CH01-PA004",
+"name": "썸머울 스트링 트라우저",
+"color": "Charcoal"
+},
+{
+"no": "CH01-PA004",
+"name": "썸머울 스트링 트라우저",
+"color": "Taupe"
+},
+{
+"no": "CH01-PA004",
+"name": "썸머울 스트링 트라우저",
+"color": "Black"
+},
+{
+"no": "CH01-PA005",
+"name": "빈티지 미드라이즈 코튼 팬츠",
+"color": "Dust Ivory"
+},
+{
+"no": "CH01-PA005",
+"name": "빈티지 미드라이즈 코튼 팬츠",
+"color": "Khaki"
+},
+{
+"no": "CH01-PA005",
+"name": "빈티지 미드라이즈 코튼 팬츠",
+"color": "Blue"
+},
+{
+"no": "CH01-PA005",
+"name": "빈티지 미드라이즈 코튼 팬츠",
+"color": "Black"
+},
+{
+"no": "CH01-PA006",
+"name": "빈티지 카고 쇼츠",
+"color": "Dust Ivory"
+},
+{
+"no": "CH01-PA006",
+"name": "빈티지 카고 쇼츠",
+"color": "Khaki"
+},
+{
+"no": "CH01-PA006",
+"name": "빈티지 카고 쇼츠",
+"color": "Black"
+},
+{
+"no": "CH01-DN001",
+"name": "빈티지 퍼티그 데님",
+"color": "Green"
+},
+{
+"no": "CH01-DN001",
+"name": "빈티지 퍼티그 데님",
+"color": "vintage midnight"
+},
+{
+"no": "CH01-DN002",
+"name": "스트레이트 워크 데님",
+"color": "Blue"
+},
+{
+"no": "CH01-DN002",
+"name": "스트레이트 워크 데님",
+"color": "Deep Blue"
+},
+{
+"no": "CH01-SK001",
+"name": "소프트 맥시 풀 스커트",
+"color": "Dusty ivory"
+},
+{
+"no": "CH01-SK001",
+"name": "소프트 맥시 풀 스커트",
+"color": "Khaki Beige"
+},
+{
+"no": "CH01-SK001",
+"name": "소프트 맥시 풀 스커트",
+"color": "Black"
+},
+{
+"no": "CH01-SK002",
+"name": "스트링 퍼티그 스커트",
+"color": "Dust Ivory"
+},
+{
+"no": "CH01-SK002",
+"name": "스트링 퍼티그 스커트",
+"color": "Khaki"
+},
+{
+"no": "CH01-SK002",
+"name": "스트링 퍼티그 스커트",
+"color": "Black"
+},
+{
+"no": "CH01-SK003",
+"name": "스트링 퍼티그 미니 스커트",
+"color": "Dust Ivory"
+},
+{
+"no": "CH01-SK003",
+"name": "스트링 퍼티그 미니 스커트",
+"color": "Khaki"
+},
+{
+"no": "CH01-SK003",
+"name": "스트링 퍼티그 미니 스커트",
+"color": "Black"
+},
+{
+"no": "CH01-AC001",
+"name": "소프트 버킷 햇",
+"color": "Dusty Ivory, Khaki Beige, Black"
+},
+{
+"no": "CH01-AC003",
+"name": "나일론 립스탑 백팩",
+"color": "Black"
+},
+{
+"no": "CH01-AC004",
+"name": "소프트 로빈 숄더 백",
+"color": "Dusty Ivory"
+},
+{
+"no": "CH01-AC004",
+"name": "소프트 로빈 숄더 백",
+"color": "Khaki Beige"
+},
+{
+"no": "CH01-AC004",
+"name": "소프트 로빈 숄더 백",
+"color": "Black"
+},
+{
+"no": "CH01-AC005",
+"name": "미니멀 스퀘어 숄더 백",
+"color": "Red"
+},
+{
+"no": "CH01-AC005",
+"name": "미니멀 스퀘어 숄더 백",
+"color": "Brown"
+},
+{
+"no": "CH01-AC005",
+"name": "미니멀 스퀘어 숄더 백",
+"color": "Black"
+},
+{
+"no": "CH01-AC007",
+"name": "소프트 레더 숄더 백",
+"color": "Chocolate"
+},
+{
+"no": "CH01-AC007",
+"name": "소프트 레더 숄더 백",
+"color": "Black"
+}
+]
+}
