@@ -441,25 +441,71 @@
   let gridTimer = null, gridBusy = false, snapTimer = null;
   const HL_OPACITY = 0.35;
   function snapGridSoon(delay) { clearTimeout(snapTimer); snapTimer = setTimeout(() => snapGrid().catch((e) => console.error(e)), delay); }
+  async function makeStrip(f, s) {
+    const sh = await C.api.createShape({ shape: 'rectangle', content: '', x: f.x - f.width / 2 + s.x, y: f.y - f.height / 2 + s.y, width: s.width, height: s.height, style: s.style });
+    try { await C.api.frameAdd(f, sh); } catch (e) { /* 무시 */ }
+    try { await miro.board.sendToBack(sh); } catch (e) { /* 무시 */ }
+    gridSnap.set(sh.id, s);
+    if (s.kind === 'col') { // 가로줄이 세로줄(착장 열)보다 아래에 있어야 칸을 눌렀을 때 착장 열이 잡혀요
+      const rowIds = [...gridSnap].filter(([, v]) => v.frameId === s.frameId && v.kind === 'row').map(([k]) => k);
+      if (rowIds.length) { try { await miro.board.sendToBack(await C.api.get({ id: rowIds })); } catch (e) { /* 무시 */ } }
+    }
+    C.resetGrid(s.frameId);
+    return sh;
+  }
+  // 격자 줄의 "제자리"는 같은 크기의 착장안 흰 보드들이 공통으로 가진 자리로 정해요.
+  // (보드를 열기 전에 누가 줄 하나를 끌어 놓았어도, 다른 흰 보드들과 비교해서 바로잡아요)
   async function snapGrid() {
     const cfg = await C.getConfig();
     if (cfg.gridGuard === false) { gridSnap.clear(); return; }
-    const seen = new Set();
+    const R = Math.round;
+    const frames = [];
     for (const [fid, fc] of Object.entries(cfg.frames)) {
       if (!fc || fc.kind !== 'outfit') continue;
       const f = await C.api.getById(fid).catch(() => null);
       if (!f || !f.childrenIds || !f.childrenIds.length) continue;
+      const strips = [];
       for (const k of await C.api.get({ id: f.childrenIds })) {
         if (k.type !== 'shape' || k.x == null) continue;
         const kind = k.height > f.height * 0.5 && k.width < f.width * 0.5 ? 'col' : (k.width > f.width * 0.8 && k.height < f.height * 0.5 ? 'row' : null);
-        if (!kind) continue;
-        seen.add(k.id);
-        if (gridSnap.has(k.id)) continue; // 처음 본 자리를 기준으로 삼아요
-        gridSnap.set(k.id, { frameId: fid, kind, x: k.x, y: k.y, width: k.width, height: k.height, style: Object.assign({}, k.style) });
+        if (kind) strips.push({ k, kind, key: [kind, R(k.x), R(k.y), R(k.width), R(k.height)].join('|') });
+      }
+      if (strips.length) frames.push({ f, strips, size: R(f.width) + 'x' + R(f.height) });
+    }
+    const seen = new Set();
+    const fix = [];
+    let remade = 0;
+    for (const size of new Set(frames.map((q) => q.size))) {
+      const group = frames.filter((q) => q.size === size);
+      const count = new Map();
+      for (const q of group) for (const key of new Set(q.strips.map((s) => s.key))) count.set(key, (count.get(key) || 0) + 1);
+      const canon = group.length > 1 ? [...count].filter(([, n]) => n >= Math.ceil(group.length / 2)).map(([key]) => key) : null;
+      for (const q of group) {
+        const free = canon ? canon.filter((key) => !q.strips.some((s) => s.key === key)) : [];
+        const geoOf = (key) => { const p = key.split('|'); return { kind: p[0], x: +p[1], y: +p[2], width: +p[3], height: +p[4] }; };
+        for (const s of q.strips) {
+          seen.add(s.k.id);
+          if (gridSnap.has(s.k.id)) continue; // 처음 본 자리를 기준으로 삼아요
+          let geo = { kind: s.kind, x: s.k.x, y: s.k.y, width: s.k.width, height: s.k.height };
+          if (canon && !canon.includes(s.key)) { // 공통 자리에서 벗어난 줄 → 비어 있는 가장 가까운 자리로
+            const cand = free.map(geoOf).filter((g) => g.kind === s.kind).sort((a, b) => (Math.abs(a.x - s.k.x) + Math.abs(a.y - s.k.y)) - (Math.abs(b.x - s.k.x) + Math.abs(b.y - s.k.y)))[0];
+            if (cand) { geo = cand; free.splice(free.indexOf([cand.kind, cand.x, cand.y, cand.width, cand.height].join('|')), 1); fix.push(s.k.id); }
+          }
+          gridSnap.set(s.k.id, Object.assign({ frameId: q.f.id, style: Object.assign({}, s.k.style) }, geo));
+        }
+        // 지워져서 없는 줄은 다시 만들어요.
+        for (const key of free) {
+          const geo = geoOf(key);
+          const like = q.strips.find((s) => s.kind === geo.kind);
+          if (!like) continue;
+          const style = Object.assign({}, like.k.style, { fillColor: 'transparent' });
+          try { const sh = await makeStrip(q.f, Object.assign({ frameId: q.f.id, style }, geo)); seen.add(sh.id); remade++; } catch (e) { console.error(e); }
+        }
       }
     }
     for (const id of [...gridSnap.keys()]) if (!seen.has(id) && !gridLost.has(id)) gridSnap.delete(id);
-    dbg('격자 줄 ' + gridSnap.size + '개 기억');
+    dbg('격자 줄 ' + gridSnap.size + '개 기억, 바로잡을 줄 ' + fix.length + ', 다시 만든 줄 ' + remade);
+    if (fix.length) queueGrid(fix, false);
   }
   function queueGrid(ids, lost) {
     ids.forEach((id) => (lost ? gridLost : gridPending).add(id));
@@ -558,15 +604,7 @@
         gridSnap.delete(id);
         const f = await C.api.getById(s.frameId).catch(() => null);
         if (!f) continue; // 흰 보드째 지운 거면 그대로 둬요
-        const sh = await C.api.createShape({ shape: 'rectangle', content: '', x: f.x - f.width / 2 + s.x, y: f.y - f.height / 2 + s.y, width: s.width, height: s.height, style: s.style });
-        try { await C.api.frameAdd(f, sh); } catch (e) { /* 무시 */ }
-        try { await miro.board.sendToBack(sh); } catch (e) { /* 무시 */ }
-        gridSnap.set(sh.id, s);
-        if (s.kind === 'col') { // 가로줄이 세로줄(착장 열)보다 아래에 있어야 칸을 눌렀을 때 착장 열이 잡혀요
-          const rowIds = [...gridSnap].filter(([, v]) => v.frameId === s.frameId && v.kind === 'row').map(([k]) => k);
-          if (rowIds.length) { try { await miro.board.sendToBack(await C.api.get({ id: rowIds })); } catch (e) { /* 무시 */ } }
-        }
-        C.resetGrid(s.frameId);
+        await makeStrip(f, s);
         remade++;
       }
       if (moved || remade) notify('착장안 격자 줄이 ' + (remade ? '지워져서' : '움직여서') + ' 제자리로 되돌렸어요. (제품 사진을 선택했는지 확인해 주세요)');
