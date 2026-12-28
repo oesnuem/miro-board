@@ -914,7 +914,12 @@
     if (!prods.length || hit < prods.length * 0.5) return { moved: 0, matched: hit, unmatched: prods.length - hit, skipped: true };
     prods.sort((a, b) => (a.key - b.key) || (a.cur - b.cur));
     const box = cfg.productBox || DEFAULTS.productBox;
-    const CW = box.w + 160, CH = box.h + 260, M = 250, TOPM = 350;
+    const CW = box.w + 160, CH = box.h + 260, M = 250;
+    // 보드 위쪽에 적어 둔 제목·메모(제품명보다 큰 글씨)가 있으면 그 아래부터 놓아서 겹치지 않게 해요.
+    const memberIds = new Set(prods.flatMap((p) => p.members.map((m) => m.id)));
+    const notes = kids.filter((k) => (k.type === 'text' || k.type === 'sticky_note') && !memberIds.has(k.id) &&
+      ((k.style && k.style.fontSize) || 0) > 60 && strip(k.content).length >= 2 && !/⭐|🟢|1f7e2/i.test(k.content || '') && k.y + (k.height || 0) / 2 < frame.height * 0.35);
+    const TOPM = Math.max(350, ...notes.map((k) => k.y + (k.height || 0) / 2 + 200));
     const cols = Math.max(1, Math.floor((frame.width - M * 2) / CW));
     const needH = TOPM + Math.ceil(prods.length / cols) * CH + M;
     if (needH > frame.height) {
