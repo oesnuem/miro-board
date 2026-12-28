@@ -432,6 +432,148 @@
     }
   }
 
+  // ---------- 착장안 격자 지키기 ----------
+  // 격자를 잠그지 않아요(잠그면 칸에 글씨를 쓰거나 착장 열에 색을 채울 수 없어요).
+  // 대신 실수로 끌거나 지운 격자 줄은 제자리로 되돌리고, 격자 줄에 쓴 글씨는 칸 안 글씨로 옮겨요. 채운 색(하이라이트)은 그대로 둬요.
+  const gridSnap = new Map(); // 도형 id → { frameId, kind, x, y, width, height, style }
+  const gridPending = new Set();
+  const gridLost = new Set();
+  let gridTimer = null, gridBusy = false, snapTimer = null;
+  const HL_OPACITY = 0.35;
+  function snapGridSoon(delay) { clearTimeout(snapTimer); snapTimer = setTimeout(() => snapGrid().catch((e) => console.error(e)), delay); }
+  async function snapGrid() {
+    const cfg = await C.getConfig();
+    if (cfg.gridGuard === false) { gridSnap.clear(); return; }
+    const seen = new Set();
+    for (const [fid, fc] of Object.entries(cfg.frames)) {
+      if (!fc || fc.kind !== 'outfit') continue;
+      const f = await C.api.getById(fid).catch(() => null);
+      if (!f || !f.childrenIds || !f.childrenIds.length) continue;
+      for (const k of await C.api.get({ id: f.childrenIds })) {
+        if (k.type !== 'shape' || k.x == null) continue;
+        const kind = k.height > f.height * 0.5 && k.width < f.width * 0.5 ? 'col' : (k.width > f.width * 0.8 && k.height < f.height * 0.5 ? 'row' : null);
+        if (!kind) continue;
+        seen.add(k.id);
+        if (gridSnap.has(k.id)) continue; // 처음 본 자리를 기준으로 삼아요
+        gridSnap.set(k.id, { frameId: fid, kind, x: k.x, y: k.y, width: k.width, height: k.height, style: Object.assign({}, k.style) });
+      }
+    }
+    for (const id of [...gridSnap.keys()]) if (!seen.has(id) && !gridLost.has(id)) gridSnap.delete(id);
+    dbg('격자 줄 ' + gridSnap.size + '개 기억');
+  }
+  function queueGrid(ids, lost) {
+    ids.forEach((id) => (lost ? gridLost : gridPending).add(id));
+    clearTimeout(gridTimer);
+    gridTimer = setTimeout(processGrid, 1200);
+  }
+  // 제품명 끝말로 어느 줄(아우터·상의·하의…)에 놓을지 짐작해요. 못 짐작하면 그 착장의 첫 빈칸.
+  const ROW_RULES = [
+    [7, /슈즈|부츠|스니커즈?|로퍼|샌들|슬리퍼|뮬|힐|펌프스|더비/g],
+    [5, /백팩|백|토트|파우치|숄더|가방|클러치/g],
+    [6, /캡|비니|햇|모자|머플러|스카프|벨트|장갑|글러브|양말|삭스|타이|목걸이|반지|귀걸이|안경|선글라스|워머|바라클라바|키링/g],
+    [1, /코트|자켓|재킷|점퍼|푸퍼|패딩|블루종|가디건|베스트|파카|트렌치|블레이저|아노락|윈드브레이커|무스탕|다운/g],
+    [3, /원피스|드레스|점프수트|셋업|수트/g],
+    [4, /팬츠|슬랙스|데님|진|스커트|쇼츠|트라우저|레깅스|조거|치노/g],
+    [2, /티셔츠|셔츠|니트|탑|스웻|후디|후드|맨투맨|블라우스|슬리브|폴로|풀오버|스웨터|집업|티/g],
+  ];
+  function rowGuess(name) {
+    const base = String(name).split('_')[0].replace(/\s/g, '');
+    let best = null, end = -1;
+    for (const [row, re] of ROW_RULES) {
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(base))) { if (m.index + m[0].length > end) { end = m.index + m[0].length; best = row; } }
+    }
+    return best;
+  }
+  // 격자 줄을 더블클릭해서 쓴 글씨 → 칸 안의 진짜 글씨로 옮겨요. (제품명이면 이어서 사진이 들어와요)
+  async function gridText(it, s, txt) {
+    const cfg = await C.getConfig();
+    it.content = '';
+    await C.api.sync(it);
+    const f = await C.api.getById(s.frameId);
+    C.resetGrid(f.id);
+    const grid = await C.gridOf(f, cfg.colWidth);
+    const imgs = (await C.api.get({ id: f.childrenIds })).filter((k) => (k.type === 'image' || k.type === 'text') && k.x != null);
+    const empty = (c, r) => !imgs.some((k) => k.x >= c[0] && k.x < c[1] && k.y >= r[0] && k.y < r[1]);
+    const rows = grid.rows.slice(1); // 맨 윗줄은 착장번호
+    const within = (list, a, b) => list.filter((q) => q[0] >= a - 2 && q[1] <= b + 2);
+    let col = null, row = null;
+    if (s.kind === 'col') {
+      col = within(grid.cols, s.x - s.width / 2, s.x + s.width / 2)[0] || [s.x - s.width / 2, s.x + s.width / 2];
+      const want = rowGuess(txt);
+      const order = [];
+      if (want && rows[want - 1]) order.push(rows[want - 1]);
+      if (want) order.push(...rows.slice(7)); // 그 줄이 찼으면 아래 여분 줄
+      order.push(...rows);
+      row = order.find((r) => empty(col, r)) || order[0];
+    } else {
+      row = [s.y - s.height / 2, s.y + s.height / 2];
+      col = grid.cols.find((c) => empty(c, row)) || grid.cols[0];
+    }
+    if (!col || !row) return;
+    const t = await C.api.createText({ content: '<p>' + txt.replace(/[<>&]/g, '') + '</p>',
+      x: f.x - f.width / 2 + (col[0] + col[1]) / 2, y: f.y - f.height / 2 + row[0] + (row[1] - row[0]) * 0.86,
+      width: Math.round((col[1] - col[0]) * 0.94), style: { fontSize: 36, textAlign: 'center', fontFamily: 'noto_sans' } });
+    try { await C.api.frameAdd(f, t); } catch (e) { /* 다른 사람이 흰 보드를 선택 중이면 그대로 둬요 */ }
+    queueName([t.id]);
+  }
+  async function processGrid() {
+    if (gridBusy) { gridTimer = setTimeout(processGrid, 1000); return; }
+    gridBusy = true;
+    try {
+      const cfg = await C.getConfig();
+      const ids = [...gridPending]; gridPending.clear();
+      const lost = [...gridLost]; gridLost.clear();
+      if (cfg.gridGuard === false) return;
+      let moved = 0, remade = 0;
+      for (const id of ids) {
+        const s = gridSnap.get(id);
+        if (!s) continue;
+        const it = await C.api.getById(id).catch(() => null);
+        if (!it) continue;
+        const txt = C.strip(it.content);
+        if (txt) { try { await gridText(it, s, txt); } catch (e) { console.error(e); } }
+        const st = it.style || {};
+        let dirty = false;
+        if (st.fillColor && st.fillColor !== 'transparent' && (st.fillOpacity == null || Number(st.fillOpacity) > 0.6)) { it.style.fillOpacity = HL_OPACITY; dirty = true; } // 사진·격자선이 비치게 연하게
+        const f = await C.api.getById(s.frameId).catch(() => null);
+        if (!f) continue;
+        if (it.parentId !== s.frameId) { // 프레임 밖으로 끌려 나갔어요
+          it.x = f.x - f.width / 2 + s.x; it.y = f.y - f.height / 2 + s.y; it.width = s.width; it.height = s.height;
+          await C.api.sync(it);
+          try { await C.api.frameAdd(f, it); } catch (e) { /* 무시 */ }
+          moved++; dirty = false;
+        } else if (Math.abs(it.x - s.x) > 1 || Math.abs(it.y - s.y) > 1 || Math.abs(it.width - s.width) > 1 || Math.abs(it.height - s.height) > 1) {
+          it.x = s.x; it.y = s.y; it.width = s.width; it.height = s.height;
+          dirty = true; moved++;
+        }
+        if (dirty) await C.api.sync(it);
+        s.style = Object.assign({}, it.style);
+        C.resetGrid(s.frameId);
+      }
+      for (const id of lost) {
+        const s = gridSnap.get(id);
+        if (!s) continue;
+        gridSnap.delete(id);
+        const f = await C.api.getById(s.frameId).catch(() => null);
+        if (!f) continue; // 흰 보드째 지운 거면 그대로 둬요
+        const sh = await C.api.createShape({ shape: 'rectangle', content: '', x: f.x - f.width / 2 + s.x, y: f.y - f.height / 2 + s.y, width: s.width, height: s.height, style: s.style });
+        try { await C.api.frameAdd(f, sh); } catch (e) { /* 무시 */ }
+        try { await miro.board.sendToBack(sh); } catch (e) { /* 무시 */ }
+        gridSnap.set(sh.id, s);
+        if (s.kind === 'col') { // 가로줄이 세로줄(착장 열)보다 아래에 있어야 칸을 눌렀을 때 착장 열이 잡혀요
+          const rowIds = [...gridSnap].filter(([, v]) => v.frameId === s.frameId && v.kind === 'row').map(([k]) => k);
+          if (rowIds.length) { try { await miro.board.sendToBack(await C.api.get({ id: rowIds })); } catch (e) { /* 무시 */ } }
+        }
+        C.resetGrid(s.frameId);
+        remade++;
+      }
+      if (moved || remade) notify('착장안 격자 줄이 ' + (remade ? '지워져서' : '움직여서') + ' 제자리로 되돌렸어요. (제품 사진을 선택했는지 확인해 주세요)');
+    } catch (e) { console.error(e); dbg('processGrid 오류: ' + (e && e.message)); }
+    finally { gridBusy = false; }
+  }
+
   async function init() {
     if (window.__oshDebug) { dbg('init ' + location.pathname + ' core=' + !!window.OutfitCore); setTimeout(() => notify('[디버그] 백그라운드 시작'), 3000); }
     miro.board.ui.on('icon:click', async () => {
@@ -458,11 +600,20 @@
     try {
       miro.board.ui.on('experimental:items:update', (ev) => {
         if ((ev.items || []).some((i) => i.type === 'frame')) { C.resetTitles(); autoApplySoon(5000, false); }
+        const gs = (ev.items || []).filter((i) => i.type === 'shape' && gridSnap.has(i.id));
+        if (gs.length) queueGrid(gs.map((i) => i.id), false);
+        if ((ev.items || []).some((i) => i.type === 'frame')) snapGridSoon(8000);
         const changed = (ev.items || []).filter((i) => i.type === 'text' || i.type === 'image');
         if (changed.length) queueTidy(changed.map((i) => i.id), 8000);
         const ts = (ev.items || []).filter((i) => i.type === 'text');
         if (ts.length) queueName(ts.map((i) => i.id));
         queueOutfit(ev.items);
+      });
+    } catch (e) { /* 지원하지 않음 */ }
+    try {
+      miro.board.ui.on('items:delete', (ev) => {
+        const ids = (ev.items || []).map((i) => i.id).filter((id) => gridSnap.has(id));
+        if (ids.length) queueGrid(ids, true);
       });
     } catch (e) { /* 지원하지 않음 */ }
     // 다른 사람이(또는 다른 창에서) 프레임 제목을 바꾼 것도 1분 안에 알아채서 반영해요.
@@ -471,7 +622,7 @@
     try {
       const ch = new BroadcastChannel('outfit-star-helper');
       ch.onmessage = (m) => {
-        if (m.data === 'config-changed') { index = null; prebuildSoon(3000); autoApplySoon(8000, false); }
+        if (m.data === 'config-changed') { index = null; prebuildSoon(3000); autoApplySoon(8000, false); gridSnap.clear(); snapGridSoon(4000); }
         if (m.data === 'force-apply') { C.resetTitles(); autoApplySoon(500, true); }
       };
     } catch (e) { /* 지원하지 않는 브라우저 */ }
@@ -480,4 +631,5 @@
   init();
   prebuildSoon(4000);
   autoApplySoon(15000, false);
+  snapGridSoon(25000);
 })();

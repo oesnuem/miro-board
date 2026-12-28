@@ -166,8 +166,11 @@
   const isGrid = (k) => k.type === 'shape' && !(k.style && k.style.fillColor && k.style.fillColor !== 'transparent' && (k.style.fillOpacity == null || k.style.fillOpacity > 0));
   async function frameData(frame) {
     const kids = (await getAll(frame.childrenIds)).filter((k) => k.x != null);
-    const rows = kids.filter((k) => isGrid(k) && k.width > frame.width * 0.5).map((r) => [r.y - r.height / 2, r.y + r.height / 2]).sort((a, b) => a[0] - b[0]);
-    const cols = kids.filter((k) => isGrid(k) && k.height > frame.height * 0.5).map((c) => [c.x - c.width / 2, c.x + c.width / 2]).sort((a, b) => a[0] - b[0]);
+    // 착장 열에 색을 채운(하이라이트) 격자 도형도 격자로 읽어요. 같은 자리에 겹친 도형은 하나로 봐요.
+    const uniq = (list) => [...new Map(list.map((r) => [Math.round(r[0] / 4) + ':' + Math.round(r[1] / 4), r])).values()].sort((a, b) => a[0] - b[0]);
+    const sh = kids.filter((k) => k.type === 'shape');
+    const rows = uniq(sh.filter((k) => k.width > frame.width * 0.8 && k.height < frame.height * 0.5).map((r) => [r.y - r.height / 2, r.y + r.height / 2]));
+    const cols = uniq(sh.filter((k) => k.height > frame.height * 0.5 && k.width < frame.width * 0.5).map((c) => [c.x - c.width / 2, c.x + c.width / 2]));
     // 맨 위 행이 다른 행보다 많이 낮으면 머리글 행으로 봐요.
     const hs = rows.map((r) => r[1] - r[0]).sort((a, b) => a - b);
     const med = hs.length ? hs[Math.floor(hs.length / 2)] : 0;
@@ -226,14 +229,14 @@
 
     // 1) 칸 격자와 도형 (선으로, 영역 밖은 잘라서)
     // 색이 깔린 도형을 먼저 그려서 격자선이 그 위에 오게 해요.
-    for (const sh of kids.filter((k) => k.type === 'shape').sort((x, y) => (isGrid(x) ? 1 : 0) - (isGrid(y) ? 1 : 0))) {
+    for (const pass of ['fill', 'line']) for (const sh of kids.filter((k) => k.type === 'shape')) {
       const st = sh.style || {};
       const l0 = Math.max(sh.x - sh.width / 2, reg.x0), r0 = Math.min(sh.x + sh.width / 2, reg.x1);
       const t0 = Math.max(sh.y - sh.height / 2, reg.y0), b0 = Math.min(sh.y + sh.height / 2, reg.y1);
       if (r0 - l0 < 1 || b0 - t0 < 1) continue;
       const l = X(l0), t = Y(t0), w = (r0 - l0) * s, h = (b0 - t0) * s;
       const fill = st.fillColor && st.fillColor !== 'transparent' && (st.fillOpacity == null || st.fillOpacity > 0) ? st.fillColor : null;
-      if (fill) {
+      if (fill && pass === 'fill') {
         // 반투명 채움은 흰 종이 위 색으로 섞어서 칠해요.
         const op = st.fillOpacity == null ? 1 : Number(st.fillOpacity);
         const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(fill);
@@ -241,7 +244,7 @@
         else doc.setFillColor(fill);
         doc.rect(l, t, w, h, 'F');
       }
-      if (st.borderColor && st.borderColor !== 'transparent' && (st.borderWidth || 0) > 0 && st.borderOpacity !== 0) {
+      if (pass === 'line' && st.borderColor && st.borderColor !== 'transparent' && (st.borderWidth || 0) > 0 && st.borderOpacity !== 0) {
         doc.setDrawColor(st.borderColor);
         doc.setLineWidth(Math.max(0.15, (st.borderWidth || 1) * s));
         doc.rect(l, t, w, h, 'S');

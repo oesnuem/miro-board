@@ -47,6 +47,16 @@
     li { display: flex; justify-content: space-between; gap: 6px; padding: 5px 0; border-bottom: 1px solid #eee; }
     li .name { flex: 1; word-break: break-all; }
     li a, h3 a { color: #4262ff; cursor: pointer; white-space: nowrap; }
+    .thumbs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 4px 0 8px; }
+    .th { display: block; text-align: center; font-size: 11px; color: #222; text-decoration: none; cursor: pointer; }
+    .th .ph { display: block; aspect-ratio: 27 / 32; background: #f4f4f4; border-radius: 6px; overflow: hidden; }
+    .th .ph.none::after { content: '사진 없음'; display: block; padding-top: 45%; color: #999; }
+    .th img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .th img:not([src]) { visibility: hidden; }
+    .th .tag { margin: 3px 0 0; }
+    .th .cap { display: block; word-break: break-all; line-height: 1.25; margin-top: 2px; }
+    .sel { display: flex; gap: 8px; align-items: center; margin: 6px 0 8px; }
+    .sel .th { width: 64px; flex: none; }
     .tag { display: inline-block; padding: 1px 6px; border-radius: 10px; background: #eef1ff; color: #3550d9; font-size: 11px; margin-right: 4px; }
     .count { font-weight: 600; }
     #status { min-height: 18px; margin: 6px 0; }
@@ -68,6 +78,7 @@
   <div class="card status">
     <div class="ok">✓ 누를 것 없이 자동으로 하고 있어요</div>
     <div class="muted">착장안에 제품을 넣으면 ⭐ · 이전시즌 태그 · 제품명 · 크기 · 칸 정렬이 알아서 돼요. 제품명만 써도 사진이 들어와요.</div>
+    <div class="muted" style="margin-top:4px">착장 열에 색 넣기: 그 착장의 <b>빈칸을 한 번 누르고</b> 위 메뉴에서 채우기 색을 고르세요. (격자는 잠겨 있지 않아요)</div>
     <ul id="statusList" class="muted"></ul>
   </div>
 
@@ -87,7 +98,7 @@
   <!-- 2. 아더컬러 -->
   <div class="card">
     <h2><span class="num">2</span>아더컬러 · 같이 쓴 제품</h2>
-    <div class="muted">착장안에서 <b>제품 사진을 누르면</b> 그 제품을 쓴 착장 전부(같이 코디한 제품)와 다른 컬러 사용 여부를 보여 줘요. 다른 제품을 누르면 바뀌어요.</div>
+    <div class="muted">착장안에서 <b>제품 사진을 누르면</b> 그 제품을 쓴 착장 전부와 같이 코디한 제품, 다른 컬러를 <b>사진으로</b> 보여 줘요. 사진을 누르면 보드의 그 자리로 가요.</div>
     <div class="row"><button id="suggestSel">선택한 사진으로 다시 보기</button><button class="link" id="suggestClear">비우기</button></div>
     <div id="suggestStatus" class="muted"></div>
     <div id="suggestList"></div>
@@ -114,20 +125,6 @@
       <textarea id="lsText" rows="3" placeholder="여기에 붙여 넣기"></textarea>
       <div class="row"><button id="lsSave">붙여 넣은 라인시트 저장</button></div>
     </details>
-  </div>
-
-  <!-- 4. 착장 열 하이라이트 -->
-  <div class="card">
-    <h2><span class="num">4</span>착장 열 하이라이트</h2>
-    <div class="muted">격자가 잠겨 있어도 돼요. 하이라이트할 착장의 제품을 아무거나 선택하고 색을 누르세요. 여러 착장을 함께 선택해도 돼요.</div>
-    <div class="row">
-      <button data-hl="#fff176" style="background:#fff176">노랑</button>
-      <button data-hl="#ffb3c7" style="background:#ffb3c7">분홍</button>
-      <button data-hl="#a5d8ff" style="background:#a5d8ff">하늘</button>
-      <button data-hl="#b2f2bb" style="background:#b2f2bb">연두</button>
-      <button data-hl="">지우기</button>
-    </div>
-    <div id="hlStatus" class="muted"></div>
   </div>
 
   <!-- 가끔 쓰는 기능 -->
@@ -166,6 +163,7 @@
     <div class="card">
       <h2>설정</h2>
       <div class="row"><label><input type="checkbox" id="snapToCell" /> 착장안 제품을 칸 가운데로 자동 정렬</label></div>
+      <div class="row"><label><input type="checkbox" id="gridGuard" /> 착장안 격자가 실수로 움직이거나 지워지면 되돌리기</label></div>
       <div class="row"><label><input type="checkbox" id="notifyUnknown" /> 출처를 못 찾은 사진 알림 (모델 사진을 자주 넣으면 끄기)</label></div>
       <div class="row">착장 칸 너비 <input type="number" id="colWidth" min="50" step="1" /> <button id="saveCol">저장</button></div>
     </div>

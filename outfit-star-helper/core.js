@@ -128,7 +128,7 @@
       linesheets: c.linesheets || {}, lastAutoApply: c.lastAutoApply || 0, sheetApi: c.sheetApi || '', lastRenameAt: c.lastRenameAt || 0,
       autoTidy: c.autoTidy !== false,
       productBox: c.productBox === null ? null : (c.productBox && c.productBox.w && c.productBox.h ? { w: Number(c.productBox.w), h: Number(c.productBox.h) } : DEFAULTS.productBox),
-      snapToCell: c.snapToCell !== false };
+      snapToCell: c.snapToCell !== false, gridGuard: c.gridGuard !== false };
   }
   async function saveConfig(cfg) {
     titleCache.at = 0;
@@ -139,7 +139,7 @@
     }
     await miro.board.setAppData(CONFIG_KEY, { colWidth: cfg.colWidth, frames, notifyUnknown: cfg.notifyUnknown !== false,
       linesheets: cfg.linesheets || {}, lastAutoApply: cfg.lastAutoApply || 0, sheetApi: cfg.sheetApi || '', lastRenameAt: cfg.lastRenameAt || 0,
-      autoTidy: cfg.autoTidy !== false, productBox: cfg.productBox || null, snapToCell: cfg.snapToCell !== false });
+      autoTidy: cfg.autoTidy !== false, productBox: cfg.productBox || null, snapToCell: cfg.snapToCell !== false, gridGuard: cfg.gridGuard !== false });
   }
   // 착장안으로 지정된 시즌 목록 (최신 시즌이 먼저)
   function outfitSeasons(cfg) {
@@ -1053,17 +1053,16 @@
   async function gridOf(frame, colWidth) {
     if (gridCache.has(frame.id)) return gridCache.get(frame.id);
     const kids = await getItems(frame.childrenIds);
-    const noFill = (k) => !(k.style && k.style.fillColor && k.style.fillColor !== 'transparent' && k.style.fillOpacity > 0); // 하이라이트 도형은 격자가 아니에요
-    let shapes = kids.filter((k) => k.type === 'shape' && k.x != null && noFill(k));
+    // 격자가 잠겨 있지 않아서, 착장 열에 색을 채워도(하이라이트) 그대로 격자로 읽어요.
+    let shapes = kids.filter((k) => k.type === 'shape' && k.x != null);
     for (const g of kids.filter((k) => k.type === 'group')) {
       const items = await api.groupItems(g);
       if (items.every((i) => i.type === 'shape')) shapes.push(...items.filter((i) => i.x != null));
     }
     shapes = [...new Map(shapes.map((q) => [q.id, q])).values()]; // 그룹 안 도형이 두 번 잡히지 않게
-    const cols = shapes.filter((s) => s.height > frame.height * 0.5 && s.width < frame.width * 0.5)
-      .map((s) => [s.x - s.width / 2, s.x + s.width / 2]).sort((a, b) => a[0] - b[0]);
-    const rows = shapes.filter((s) => s.width > frame.width * 0.8 && s.height < frame.height * 0.5)
-      .map((s) => [s.y - s.height / 2, s.y + s.height / 2]).sort((a, b) => a[0] - b[0]);
+    const uniq = (list) => [...new Map(list.map((r) => [Math.round(r[0] / 4) + ':' + Math.round(r[1] / 4), r])).values()].sort((a, b) => a[0] - b[0]); // 같은 자리에 겹친 도형은 하나로
+    const cols = uniq(shapes.filter((s) => s.height > frame.height * 0.5 && s.width < frame.width * 0.5).map((s) => [s.x - s.width / 2, s.x + s.width / 2]));
+    const rows = uniq(shapes.filter((s) => s.width > frame.width * 0.8 && s.height < frame.height * 0.5).map((s) => [s.y - s.height / 2, s.y + s.height / 2]));
     const grid = { cols, rows };
     if (!cols.length) for (let x = 0; x < frame.width; x += colWidth) grid.cols.push([x, Math.min(x + colWidth, frame.width)]);
     gridCache.set(frame.id, grid);
@@ -1167,6 +1166,6 @@
     fingerprint, buildIndex, pmap, classify, scanOutfits, audit, nameOf,
     hasStar, hasTag, hasCaption, addStar, addPrevTag, joinGroup, movePrevTagAbove,
     normName, baseName, shootOrder, suggestFor, syncCopies, placeFromName, COPY_MARK,
-    resetTitles: () => { titleCache.at = 0; }, lineSheetFor, sheetLineSheet, sheetMarkUsed, sheetCall, sheetSync, applyRenames, removePrevTag, parseLineSheet, sortByLineSheet, kindFromTitle, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
+    resetTitles: () => { titleCache.at = 0; }, resetGrid: (id) => { if (id) gridCache.delete(id); else gridCache.clear(); }, lineSheetFor, sheetLineSheet, sheetMarkUsed, sheetCall, sheetSync, applyRenames, removePrevTag, parseLineSheet, sortByLineSheet, kindFromTitle, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
   };
 })(window);
