@@ -723,10 +723,25 @@
   // ---------- 제품명만 쓰면 사진 끌어오기 ----------
   // 착장안에 쓴 글씨가 시즌 보드 제품명과 정확히 같으면, 그 제품 사진(원본 화질)을 글씨 바로 위에 넣고 묶어요.
   // 사진 지문이 원본과 같아서, 넣은 뒤에는 ⭐·이전시즌 태그·크기 맞춤이 평소처럼 돼요.
+  // 쓴 글씨로 제품 찾기. 컬러까지 쓰면(이름_컬러) 그 제품, 이름만 쓰면 컬러가 하나뿐일 때 그 제품.
+  //  → { hit } | { colors: [...] } (컬러가 여러 개라 못 고름) | null (없음)
+  function findByName(index, text) {
+    if (!index || !index.byName) return null;
+    const key = normName(text);
+    if (!key) return null;
+    const hit = index.byName.get(key);
+    if (hit) return { hit };
+    if (key.includes('_')) return null;
+    const cands = [...index.byName].filter(([n]) => baseName(n) === key).map(([, v]) => v);
+    if (cands.length === 1) return { hit: cands[0] };
+    if (cands.length > 1) return { colors: cands.map((v) => colorOf(v.name)).filter(Boolean) };
+    return null;
+  }
   async function placeFromName(textItem, index) {
-    if (!index.byName) return null;
-    const hit = index.byName.get(normName(textItem.content));
-    if (!hit) return null;
+    const found = findByName(index, textItem.content);
+    if (!found) return null;
+    if (!found.hit) return found;
+    const hit = found.hit;
     const src = await api.getById(hit.sourceId);
     const data = await api.original(src);
     const geo = makeGeo();
@@ -735,6 +750,12 @@
     const w = src.width, h = src.height;
     const img = await api.createImage({ url: data, x: r.x, y: r.t - 30 - h / 2, width: w });
     await attachToFrame(img, textItem);
+    // 쓴 글씨를 다른 제품명과 같은 모양으로: 시즌 보드의 정확한 이름, Noto Sans 36 굵게, 가운데
+    try {
+      textItem.content = '<p><strong>' + strip(hit.name).replace(/[<>&]/g, '') + '</strong></p>';
+      textItem.style = Object.assign({}, textItem.style, { fontFamily: 'noto_sans', fontSize: 36, textAlign: 'center' });
+      await api.sync(textItem);
+    } catch (e) { /* 모양을 못 바꿔도 사진은 그대로 */ }
     try { await api.group(await getItems([img.id, textItem.id])); } catch (e) { /* 묶지 못하면 그대로 */ }
     return { img, name: hit.name };
   }
@@ -1172,7 +1193,7 @@
     strip, api, sleep, parseSeason, seasonOrder, getConfig, saveConfig, outfitSeasons, detectSeason,
     fingerprint, buildIndex, pmap, classify, scanOutfits, audit, nameOf,
     hasStar, hasTag, hasCaption, addStar, addPrevTag, joinGroup, movePrevTagAbove,
-    normName, baseName, shootOrder, suggestFor, syncCopies, placeFromName, COPY_MARK,
+    normName, baseName, shootOrder, suggestFor, syncCopies, placeFromName, findByName, COPY_MARK,
     resetTitles: () => { titleCache.at = 0; }, resetGrid: (id) => { if (id) gridCache.delete(id); else gridCache.clear(); }, lineSheetFor, sheetLineSheet, sheetMarkUsed, sheetCall, sheetSync, applyRenames, removePrevTag, parseLineSheet, sortByLineSheet, kindFromTitle, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
   };
 })(window);

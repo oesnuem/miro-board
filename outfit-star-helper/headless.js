@@ -311,7 +311,7 @@
       me = me || (await whoAmI());
       const cfg = await C.getConfig();
       const texts = (await C.api.get({ id: ids })).filter((t) => t.type === 'text' && isMine(t) &&
-        cfg.frames[t.parentId] && cfg.frames[t.parentId].kind === 'outfit' && C.strip(t.content).includes('_'));
+        cfg.frames[t.parentId] && cfg.frames[t.parentId].kind === 'outfit' && C.strip(t.content).length >= 3 && !/⭐|이전시즌/.test(t.content));
       if (!texts.length) return;
       const idx = await ensureIndex(cfg);
       for (const t of texts) {
@@ -320,10 +320,12 @@
         const sibs = (await C.api.get({ id: frame.childrenIds })).filter((k) => k.type === 'image' && k.x != null);
         const above = sibs.some((im) => Math.abs(im.x - t.x) < im.width * 0.6 && t.y - (im.y + im.height / 2) > -20 && t.y - (im.y + im.height / 2) < 250);
         if (above) { nameDone.add(t.id); continue; }
+        const typed = C.strip(t.content);
         const r = await C.placeFromName(t, idx);
-        if (r) nameDone.add(t.id); // 못 찾으면 고쳐 쓸 때 다시 찾아요
-        if (r) notify('"' + r.name + '" 사진을 넣었어요.');
-        else notify('"' + C.strip(t.content) + '"와 같은 제품명을 시즌 보드에서 찾지 못했어요.', true);
+        if (r && r.img) { nameDone.add(t.id); notify('"' + r.name + '" 사진을 넣었어요.'); } // 못 찾으면 고쳐 쓸 때 다시 찾아요
+        else if (r && r.colors) notify('컬러를 붙여 써 주세요 (' + r.colors.map((x) => '_' + x).join(' ') + '): ' + typed, true);
+        // 메모(medium, 숄더아님 등)에는 알리지 않고, 제품명처럼 보일 때만(이름_컬러, 또는 코트·패딩·팬츠…로 끝남) 알려요.
+        else if (typed.includes('_') || looksLikeProduct(typed)) notify('이 보드의 시즌 보드에 없는 제품명이에요: ' + typed, true);
       }
     } catch (e) { console.error(e); dbg('processName 오류: ' + (e && e.message)); }
   }
@@ -555,6 +557,11 @@
     const hs = cells.map((v) => v.height).sort((a, b) => a - b);
     return Math.abs(s.y - top) < 2 && s.height < hs[Math.floor(hs.length / 2)] * 0.6;
   }
+  function looksLikeProduct(name) {
+    const base = String(name).split('_')[0].replace(/\s/g, '');
+    for (const [, re] of ROW_RULES) { re.lastIndex = 0; let m; while ((m = re.exec(base))) if (m.index + m[0].length === base.length) return true; }
+    return false;
+  }
   // 격자 칸(또는 줄)을 더블클릭해서 쓴 글씨 → 칸 안의 진짜 글씨로 옮겨요. (제품명이면 이어서 사진이 들어와요)
   async function gridText(it, s, txt) {
     const head = isHeader(s); // 착장번호 칸에 쓴 글씨는 그 칸 가운데에 글씨로 둬요 (인쇄에도 나오게)
@@ -705,7 +712,7 @@
           lastSeen = seen;
           if (!txt || !stable) return;
           if (!index) { ensureIndex(await C.getConfig()).catch(() => {}); return; }
-          if (index.byName && index.byName.has(C.normName(txt))) { lastSeen = ''; queueGrid([id], false); }
+          if (C.findByName(index, txt)) { lastSeen = ''; queueGrid([id], false); }
         } catch (e) { /* 무시 */ }
       };
       miro.board.ui.on('selection:update', (ev) => {
