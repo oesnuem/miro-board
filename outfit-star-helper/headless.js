@@ -585,6 +585,8 @@
       col = grid.cols.find((c) => empty(c, row)) || grid.cols[0];
     }
     if (!col || !row) return;
+    // 같은 이름의 글씨가 이미 그 칸에 있으면(방금 옮긴 글씨가 편집 중에 다시 적힌 경우) 또 만들지 않아요.
+    if (s.kind === 'cell' && imgs.some((k) => k.type === 'text' && k.x >= col[0] && k.x < col[1] && k.y >= row[0] && k.y < row[1] && C.normName(k.content) === C.normName(txt))) return;
     const t = await C.api.createText({ content: '<p>' + txt.replace(/[<>&]/g, '') + '</p>',
       x: f.x - f.width / 2 + (col[0] + col[1]) / 2, y: f.y - f.height / 2 + row[0] + (row[1] - row[0]) * (head ? 0.5 : 0.86),
       width: Math.round((col[1] - col[0]) * 0.94), style: { fontSize: 36, textAlign: 'center', fontFamily: 'noto_sans' } });
@@ -689,10 +691,29 @@
     // 격자 줄에 글씨를 쓰거나 색을 채우는 건 미로가 따로 알려 주지 않아서, 그 줄의 선택이 풀릴 때 확인해요.
     try {
       let prevSel = [];
+      let watch = null, lastSeen = '';
+      // 칸에 제품명을 다 쓰고 선택을 풀지 않아도(Esc만 눌러도) 사진을 불러오게, 선택된 칸의 글씨를 2초마다 확인해요.
+      // 시즌 보드에 있는 제품명과 정확히 같고, 2초 동안 그대로일 때만 불러와요. (쓰는 도중에 끼어들지 않게)
+      const check = async () => {
+        if (prevSel.length !== 1) return;
+        const id = prevSel[0];
+        try {
+          const it = await miro.board.getById(id);
+          const txt = C.strip(it.content);
+          const seen = id + '|' + txt;
+          const stable = seen === lastSeen;
+          lastSeen = seen;
+          if (!txt || !stable) return;
+          if (!index) { ensureIndex(await C.getConfig()).catch(() => {}); return; }
+          if (index.byName && index.byName.has(C.normName(txt))) { lastSeen = ''; queueGrid([id], false); }
+        } catch (e) { /* 무시 */ }
+      };
       miro.board.ui.on('selection:update', (ev) => {
         const cur = (ev.items || []).filter((i) => i.type === 'shape' && gridSnap.has(i.id)).map((i) => i.id);
         const left = prevSel.filter((id) => !cur.includes(id));
         prevSel = cur;
+        clearInterval(watch); watch = null; lastSeen = '';
+        if (cur.length === 1) watch = setInterval(check, 2000);
         if (left.length) queueGrid(left, false);
       });
     } catch (e) { /* 지원하지 않음 */ }
