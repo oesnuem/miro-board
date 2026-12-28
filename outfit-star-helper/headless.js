@@ -467,9 +467,14 @@
       const strips = [];
       for (const k of await C.api.get({ id: f.childrenIds })) {
         if (k.type !== 'shape' || k.x == null) continue;
-        const kind = k.height > f.height * 0.5 && k.width < f.width * 0.5 ? 'col' : (k.width > f.width * 0.8 && k.height < f.height * 0.5 ? 'row' : null);
+        const kind = k.height > f.height * 0.5 && k.width < f.width * 0.5 ? 'col' : (k.width > f.width * 0.8 && k.height < f.height * 0.5 ? 'row'
+          : (k.width < f.width * 0.5 && k.height < f.height * 0.5 ? 'cell' : null)); // cell = 칸 하나짜리 격자
         if (kind) strips.push({ k, kind, key: [kind, R(k.x), R(k.y), R(k.width), R(k.height)].join('|') });
       }
+      // 칸 격자와 크기가 다른 도형(직접 그린 도형 등)은 격자로 보지 않아요.
+      const sizeN = new Map();
+      for (const s of strips) if (s.kind === 'cell') { const z = R(s.k.width) + 'x' + R(s.k.height); sizeN.set(z, (sizeN.get(z) || 0) + 1); }
+      for (let i = strips.length - 1; i >= 0; i--) if (strips[i].kind === 'cell' && sizeN.get(R(strips[i].k.width) + 'x' + R(strips[i].k.height)) < 10) strips.splice(i, 1);
       if (strips.length) frames.push({ f, strips, size: R(f.width) + 'x' + R(f.height) });
     }
     const seen = new Set();
@@ -490,6 +495,7 @@
           if (canon && !canon.includes(s.key)) { // 공통 자리에서 벗어난 줄 → 비어 있는 가장 가까운 자리로
             const cand = free.map(geoOf).filter((g) => g.kind === s.kind).sort((a, b) => (Math.abs(a.x - s.k.x) + Math.abs(a.y - s.k.y)) - (Math.abs(b.x - s.k.x) + Math.abs(b.y - s.k.y)))[0];
             if (cand) { geo = cand; free.splice(free.indexOf([cand.kind, cand.x, cand.y, cand.width, cand.height].join('|')), 1); fix.push(s.k.id); }
+            else if (s.kind === 'cell') continue; // 들어갈 자리가 없는 도형은 격자가 아니에요
           }
           gridSnap.set(s.k.id, Object.assign({ frameId: q.f.id, style: Object.assign({}, s.k.style) }, geo));
           if (C.strip(s.k.content) && !fix.includes(s.k.id)) fix.push(s.k.id); // 격자 줄에 쓴 글씨가 남아 있으면 칸 안으로 옮겨요
@@ -533,8 +539,17 @@
     }
     return best;
   }
-  // 격자 줄을 더블클릭해서 쓴 글씨 → 칸 안의 진짜 글씨로 옮겨요. (제품명이면 이어서 사진이 들어와요)
+  // 맨 윗줄(착장번호 칸)인지
+  function isHeader(s) {
+    if (s.kind !== 'cell') return false;
+    const cells = [...gridSnap.values()].filter((v) => v.frameId === s.frameId && v.kind === 'cell');
+    const top = Math.min(...cells.map((v) => v.y));
+    const hs = cells.map((v) => v.height).sort((a, b) => a - b);
+    return Math.abs(s.y - top) < 2 && s.height < hs[Math.floor(hs.length / 2)] * 0.6;
+  }
+  // 격자 칸(또는 줄)을 더블클릭해서 쓴 글씨 → 칸 안의 진짜 글씨로 옮겨요. (제품명이면 이어서 사진이 들어와요)
   async function gridText(it, s, txt) {
+    const head = isHeader(s); // 착장번호 칸에 쓴 글씨는 그 칸 가운데에 글씨로 둬요 (인쇄에도 나오게)
     const cfg = await C.getConfig();
     it.content = '';
     await C.api.sync(it);
@@ -546,7 +561,10 @@
     const rows = grid.rows.slice(1); // 맨 윗줄은 착장번호
     const within = (list, a, b) => list.filter((q) => q[0] >= a - 2 && q[1] <= b + 2);
     let col = null, row = null;
-    if (s.kind === 'col') {
+    if (s.kind === 'cell') { // 쓴 바로 그 칸
+      col = [s.x - s.width / 2, s.x + s.width / 2];
+      row = [s.y - s.height / 2, s.y + s.height / 2];
+    } else if (s.kind === 'col') {
       col = within(grid.cols, s.x - s.width / 2, s.x + s.width / 2)[0] || [s.x - s.width / 2, s.x + s.width / 2];
       const want = rowGuess(txt);
       const order = [];
@@ -560,10 +578,10 @@
     }
     if (!col || !row) return;
     const t = await C.api.createText({ content: '<p>' + txt.replace(/[<>&]/g, '') + '</p>',
-      x: f.x - f.width / 2 + (col[0] + col[1]) / 2, y: f.y - f.height / 2 + row[0] + (row[1] - row[0]) * 0.86,
+      x: f.x - f.width / 2 + (col[0] + col[1]) / 2, y: f.y - f.height / 2 + row[0] + (row[1] - row[0]) * (head ? 0.5 : 0.86),
       width: Math.round((col[1] - col[0]) * 0.94), style: { fontSize: 36, textAlign: 'center', fontFamily: 'noto_sans' } });
     try { await C.api.frameAdd(f, t); } catch (e) { /* 다른 사람이 흰 보드를 선택 중이면 그대로 둬요 */ }
-    queueName([t.id]);
+    if (!head) queueName([t.id]);
   }
   async function processGrid() {
     if (gridBusy) { gridTimer = setTimeout(processGrid, 1000); return; }
@@ -596,6 +614,17 @@
           dirty = true; moved++;
         }
         if (dirty) await C.api.sync(it);
+        // 착장번호 칸의 색을 바꾸면 그 착장 열 전체를 같은 색으로 맞춰요. (열 하이라이트)
+        const fillOf = (q) => (q && q.fillColor && q.fillColor !== 'transparent' ? q.fillColor : 'transparent');
+        if (isHeader(s) && fillOf(it.style) !== fillOf(s.style)) {
+          const ids = [...gridSnap].filter(([k, v]) => k !== id && v.frameId === s.frameId && v.kind === 'cell' && Math.abs(v.x - s.x) < 2).map(([k]) => k);
+          for (const c of ids.length ? await C.api.get({ id: ids }) : []) {
+            c.style.fillColor = fillOf(it.style);
+            c.style.fillOpacity = fillOf(it.style) === 'transparent' ? 1 : HL_OPACITY;
+            await C.api.sync(c);
+            gridSnap.get(c.id).style = Object.assign({}, c.style);
+          }
+        }
         s.style = Object.assign({}, it.style);
         C.resetGrid(s.frameId);
       }

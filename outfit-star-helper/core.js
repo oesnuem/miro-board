@@ -1060,9 +1060,16 @@
       if (items.every((i) => i.type === 'shape')) shapes.push(...items.filter((i) => i.x != null));
     }
     shapes = [...new Map(shapes.map((q) => [q.id, q])).values()]; // 그룹 안 도형이 두 번 잡히지 않게
-    const uniq = (list) => [...new Map(list.map((r) => [Math.round(r[0] / 4) + ':' + Math.round(r[1] / 4), r])).values()].sort((a, b) => a[0] - b[0]); // 같은 자리에 겹친 도형은 하나로
-    const cols = uniq(shapes.filter((s) => s.height > frame.height * 0.5 && s.width < frame.width * 0.5).map((s) => [s.x - s.width / 2, s.x + s.width / 2]));
-    const rows = uniq(shapes.filter((s) => s.width > frame.width * 0.8 && s.height < frame.height * 0.5).map((s) => [s.y - s.height / 2, s.y + s.height / 2]));
+    // 격자는 칸 하나짜리 도형(칸 격자)이거나, 세로줄·가로줄 도형(줄 격자)이에요. 둘 다 읽어요.
+    const small = shapes.filter((s) => s.width < frame.width * 0.5 && s.height < frame.height * 0.5);
+    const need = small.length >= 30 ? 3 : 1; // 칸 격자면, 직접 그린 도형 하나가 줄을 만들지 않게 3개 이상 겹친 경계만
+    const uniq = (list) => {
+      const m = new Map();
+      for (const r of list) { const k = Math.round(r[0] / 4) + ':' + Math.round(r[1] / 4); const e = m.get(k) || { r, n: 0 }; e.n++; m.set(k, e); }
+      return [...m.values()].filter((e) => e.n >= need).map((e) => e.r).sort((a, b) => a[0] - b[0]);
+    };
+    const cols = uniq(shapes.filter((s) => s.width < frame.width * 0.5 && (need > 1 ? s.height < frame.height * 0.5 : s.height > frame.height * 0.5)).map((s) => [s.x - s.width / 2, s.x + s.width / 2]));
+    const rows = uniq(shapes.filter((s) => s.height < frame.height * 0.5 && (need > 1 ? s.width < frame.width * 0.5 : s.width > frame.width * 0.8)).map((s) => [s.y - s.height / 2, s.y + s.height / 2]));
     const grid = { cols, rows };
     if (!cols.length) for (let x = 0; x < frame.width; x += colWidth) grid.cols.push([x, Math.min(x + colWidth, frame.width)]);
     gridCache.set(frame.id, grid);

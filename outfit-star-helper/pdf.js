@@ -167,10 +167,16 @@
   async function frameData(frame) {
     const kids = (await getAll(frame.childrenIds)).filter((k) => k.x != null);
     // 착장 열에 색을 채운(하이라이트) 격자 도형도 격자로 읽어요. 같은 자리에 겹친 도형은 하나로 봐요.
-    const uniq = (list) => [...new Map(list.map((r) => [Math.round(r[0] / 4) + ':' + Math.round(r[1] / 4), r])).values()].sort((a, b) => a[0] - b[0]);
     const sh = kids.filter((k) => k.type === 'shape');
-    const rows = uniq(sh.filter((k) => k.width > frame.width * 0.8 && k.height < frame.height * 0.5).map((r) => [r.y - r.height / 2, r.y + r.height / 2]));
-    const cols = uniq(sh.filter((k) => k.height > frame.height * 0.5 && k.width < frame.width * 0.5).map((c) => [c.x - c.width / 2, c.x + c.width / 2]));
+    const small = sh.filter((k) => k.width < frame.width * 0.5 && k.height < frame.height * 0.5);
+    const need = small.length >= 30 ? 3 : 1; // 칸 하나짜리 격자면 3개 이상 겹친 경계만 줄로 봐요
+    const uniq = (list) => {
+      const m = new Map();
+      for (const r of list) { const k = Math.round(r[0] / 4) + ':' + Math.round(r[1] / 4); const e = m.get(k) || { r, n: 0 }; e.n++; m.set(k, e); }
+      return [...m.values()].filter((e) => e.n >= need).map((e) => e.r).sort((a, b) => a[0] - b[0]);
+    };
+    const rows = uniq(sh.filter((k) => k.height < frame.height * 0.5 && (need > 1 ? k.width < frame.width * 0.5 : k.width > frame.width * 0.8)).map((r) => [r.y - r.height / 2, r.y + r.height / 2]));
+    const cols = uniq(sh.filter((k) => k.width < frame.width * 0.5 && (need > 1 ? k.height < frame.height * 0.5 : k.height > frame.height * 0.5)).map((c) => [c.x - c.width / 2, c.x + c.width / 2]));
     // 맨 위 행이 다른 행보다 많이 낮으면 머리글 행으로 봐요.
     const hs = rows.map((r) => r[1] - r[0]).sort((a, b) => a - b);
     const med = hs.length ? hs[Math.floor(hs.length / 2)] : 0;
