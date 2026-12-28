@@ -338,8 +338,10 @@
     let html = '';
     if (cfg.sheetApi) {
       try {
-        const items = await C.sheetLineSheet(cfg, true);
-        html = '<span class="ok">✓ 구글 시트와 연결됨</span> <span class="muted">(NEW 탭 ' + items.length + '개 · 시트를 고치면 바로 반영)</span>';
+        const items = await C.sheetLineSheet(cfg, true, season);
+        html = items.nosheet
+          ? '<span class="warn">' + esc(season) + ' 라인시트는 연결돼 있지 않아요.</span> <span class="muted">김은서에게 알려 주세요. (연결 스크립트에 시즌 시트 추가)</span>'
+          : '<span class="ok">✓ ' + esc(season) + ' 라인시트(구글 시트)와 연결됨</span> <span class="muted">(NEW 탭 ' + items.length + '개 · 시트를 고치면 바로 반영)</span>';
       } catch (e) {
         html = '<span class="warn">구글 시트 연결에 실패했어요.</span> <span class="muted">' + esc(e && e.message ? e.message : e) + (pasted ? ' · 붙여 넣은 라인시트 ' + pasted.items.length + '개로 정렬해요.' : '') + '</span>';
       }

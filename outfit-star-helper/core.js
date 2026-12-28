@@ -765,7 +765,9 @@
   // ---------- 구글 시트 연결 ----------
   // 라인시트(구글 시트)에 붙인 연결 주소(Apps Script 웹앱)로 라인시트를 읽고, 컨텐츠 파트 탭을 회색 처리해요.
   // 연결 주소는 이 미로 보드 안에만 저장해요. (회사 자료라 공개 저장소에는 아무것도 올리지 않아요)
-  const sheetCache = { at: 0, url: '', items: null };
+  const sheetCache = new Map(); // 시즌 → { at, url, items }
+  // 라인시트는 시즌마다 다른 구글 시트예요. 어느 시즌 것을 볼지 같이 보내요. (안 정하면 이 보드의 최신 착장안 시즌)
+  const sheetSeason = (cfg, season) => season || outfitSeasons(cfg)[0] || '';
   async function sheetCall(cfg, body) {
     if (!cfg.sheetApi) return null;
     const u = new URL(cfg.sheetApi);
@@ -777,32 +779,35 @@
     if (j && j.error) throw new Error('구글 시트 연결: ' + j.error);
     return j;
   }
-  async function sheetLineSheet(cfg, force) {
+  async function sheetLineSheet(cfg, force, season) {
     if (!cfg.sheetApi) return null;
-    if (!force && sheetCache.items && sheetCache.url === cfg.sheetApi && Date.now() - sheetCache.at < 5 * 60000) return sheetCache.items;
-    const j = await sheetCall(cfg, { action: 'linesheet' });
+    const s = sheetSeason(cfg, season);
+    const hit = sheetCache.get(s);
+    if (!force && hit && hit.url === cfg.sheetApi && Date.now() - hit.at < 5 * 60000) return hit.items;
+    const j = await sheetCall(cfg, { action: 'linesheet', season: s });
     const items = [];
     for (const it of (j && j.items) || []) {
       for (const color of String(it.color || '').split(/[\/,]/).map((x) => x.trim()).filter(Boolean)) items.push({ no: it.no || '', name: it.name, color });
       if (!String(it.color || '').trim()) items.push({ no: it.no || '', name: it.name, color: '' });
     }
-    sheetCache.at = Date.now(); sheetCache.url = cfg.sheetApi; sheetCache.items = items;
+    items.nosheet = !!(j && j.nosheet);
+    sheetCache.set(s, { at: Date.now(), url: cfg.sheetApi, items });
     return items;
   }
   // 착장안에 쓴 제품을 구글 시트 '컨텐츠 파트' 탭에서 회색 처리해요. full이면 착장에서 뺀 제품의 회색도 걷어요.
-  async function sheetMarkUsed(cfg, index, images, full) {
+  async function sheetMarkUsed(cfg, index, images, full, season) {
     if (!cfg.sheetApi || !index || !index.byName) return null;
     const byFp = new Map();
     for (const [n, v] of index.byName) if (!byFp.has(v.fp)) byFp.set(v.fp, n);
     const used = [...new Set(images.map((o) => byFp.get(o.fp)).filter(Boolean))];
     if (!used.length && !full) return { grayed: 0, restored: 0 };
-    return sheetCall(cfg, { action: 'mark', used, full: !!full });
+    return sheetCall(cfg, { action: 'mark', used, full: !!full, season: sheetSeason(cfg, season) });
   }
 
   // 라인시트(첫 번째 탭)에서 바뀐 제품명·컬러명을 컨텐츠 파트 탭에 반영하게 하고, 바뀐 이름 목록을 받아요.
-  async function sheetSync(cfg) {
+  async function sheetSync(cfg, season) {
     if (!cfg.sheetApi) return null;
-    return sheetCall(cfg, { action: 'sync', since: cfg.lastRenameAt || 0 });
+    return sheetCall(cfg, { action: 'sync', since: cfg.lastRenameAt || 0, season: sheetSeason(cfg, season) });
   }
   // 라인시트에서 이름이 바뀐 제품의 미로 제품명(시즌 보드·착장안 전부)을 새 이름으로 바꿔요.
   async function applyRenames(renames, cfg) {
@@ -855,7 +860,7 @@
   // 라인시트 목록: 구글 시트 연결이 있으면 시트에서 바로 읽고, 없거나 못 읽으면 패널에서 붙여 넣은 것을 써요.
   async function lineSheetFor(cfg, season) {
     if (cfg.sheetApi) {
-      try { const items = await sheetLineSheet(cfg); if (items && items.length) return items; } catch (e) { console.error(e); }
+      try { const items = await sheetLineSheet(cfg, false, season); if (items && items.length) return items; } catch (e) { console.error(e); }
     }
     const pasted = cfg.linesheets && cfg.linesheets[season];
     return pasted && pasted.items && pasted.items.length ? pasted.items : null;
