@@ -165,7 +165,7 @@
     // 실물 복제 탭: 방금 착장에 쓴 제품을 회색 처리해요.
     try {
       const r = await C.syncCopies(idx, fps, false);
-      if (r.added) notify('실물 복제 탭에서 ' + r.added + '개를 "착장 사용"으로 표시했어요.');
+      if (r.added) notify((r.source ? '시즌 보드' + (r.added > r.source ? '·실물 복제 탭' : '') : '실물 복제 탭') + '에서 ' + r.added + '개를 "착장 사용"으로 표시했어요.');
     } catch (e) { console.error(e); }
 
     // 구글 시트 '컨텐츠 파트' 탭: 착장에 쓴 제품을 회색 처리해요.
@@ -208,6 +208,7 @@
       const sig = sigOf(cfg);
       const changed = lastSig !== null && sig !== lastSig;
       lastSig = sig;
+      if (changed) index = null; // 보드 이름·종류가 바뀌었으면(예: 실물 복제로 이름 변경) 제품 목록을 다시 만들어요
       if (!force && !changed && Date.now() - (cfg.lastAutoApply || 0) < 30 * 60000) return;
       if (!force && Date.now() - (cfg.lastAutoApply || 0) < 3 * 60000 && !changed) return; // 다른 사람이 방금 했어요
       const seasons = C.outfitSeasons(cfg);
@@ -246,7 +247,7 @@
       let copyMsg = '';
       try {
         const cr = await C.syncCopies(idx, usedFps, true);
-        if (cr.added || cr.removed) copyMsg = '실물 복제 탭 ' + (cr.added ? '"착장 사용" 표시 ' + cr.added + '개' : '') + (cr.removed ? ' 표시 걷기 ' + cr.removed + '개' : '');
+        if (cr.added || cr.removed) copyMsg = '시즌 보드·실물 복제 탭 ' + (cr.added ? '"착장 사용" 표시 ' + cr.added + '개' : '') + (cr.removed ? ' 표시 걷기 ' + cr.removed + '개' : '');
       } catch (e) { console.error(e); }
       const parts = [];
       if (copyMsg) parts.push(copyMsg);
@@ -364,6 +365,10 @@
       for (const it of await C.api.get({ id: ids })) {
         if (it.type === 'group') fresh.push(...(await C.api.groupItems(it)));
         else fresh.push(it);
+      }
+      // 회색 덮개째 복사해 착장안에 붙여 넣었으면, 착장안에 들어온 덮개는 지워요.
+      for (const i of fresh) {
+        if (C.isCopyMark(i) && fcOf(i.parentId) && fcOf(i.parentId).kind === 'outfit') { try { await C.removeMark(i); } catch (e) { /* 무시 */ } }
       }
       const now = Date.now();
       const seen = new Set();

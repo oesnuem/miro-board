@@ -362,6 +362,8 @@
   async function buildIndex(cfg, onProgress) {
     const jobs = [];
     const copyJobs = [];
+    // 착장안 시즌의 NEW 시즌 보드(의류·ACC)도, 착장에 쓴 제품을 그 자리에서 회색으로 덮어요.
+    const curSeasons = new Set(outfitSeasons(cfg));
     for (const [fid, fc] of Object.entries(cfg.frames)) {
       if (fc.kind === 'outfit') continue;
       if (fc.kind === 'copy') {
@@ -377,6 +379,7 @@
       const kids = await getItems(f.childrenIds);
       const order = fc.season ? seasonOrder(fc.season) : null;
       kids.filter((k) => k.type === 'image').forEach((img) => jobs.push({ img, kind: fc.kind, order }));
+      if ((fc.kind === 'clothes' || fc.kind === 'acc') && curSeasons.has(fc.season)) kids.filter((k) => k.type === 'image').forEach((img) => copyJobs.push({ img, frame: f, source: true }));
       prefetchCaptions(kids);
     }
     const fps = await pmap(jobs, 8, (j) => fingerprint(j.img), onProgress && ((d, t) => onProgress('출처 사진 읽는 중', d, t)));
@@ -683,23 +686,32 @@
   const COPY_MARK = '착장 사용';
   const isCopyMark = (it) => it.type === 'shape' && strip(it.content) === COPY_MARK;
   // used: 착장에 쓰인 지문 집합. full=true면 착장에서 빠진 제품의 회색 덮개는 걷어내요.
+  // 대상: '실물 복제' 보드의 사진 + 착장안 시즌의 NEW 시즌 보드 사진(source). 시즌 보드에서는 덮개를 제품 묶음에 넣어 같이 움직이게 해요.
   async function syncCopies(index, usedFps, full) {
-    if (!index.copies || !index.copies.size) return { added: 0, removed: 0 };
+    if (!index.copies || !index.copies.size) return { added: 0, removed: 0, source: 0 };
     const geo = makeGeo();
-    let added = 0, removed = 0;
+    let added = 0, removed = 0, source = 0;
     const marksByFrame = new Map();
+    const kept = new Set();
+    const nowById = new Map(); // 프레임을 한 번만 읽어 사진의 지금 위치를 알아요
     const marksOf = async (f) => {
       if (!marksByFrame.has(f.id)) {
         const fresh = await api.getById(f.id);
-        marksByFrame.set(f.id, (await getItems(fresh.childrenIds)).filter(isCopyMark));
+        const kids = await getItems(fresh.childrenIds);
+        kids.forEach((k) => nowById.set(k.id, k));
+        marksByFrame.set(f.id, kids.filter(isCopyMark));
       }
       return marksByFrame.get(f.id);
     };
     for (const [fp, list] of index.copies) {
       const used = usedFps.has(fp);
       if (!used && !full) continue;
-      for (const { img, frame } of list) {
+      for (const job of list) {
+        const frame = job.frame;
+        let img = job.img;
         const marks = await marksOf(frame);
+        img = nowById.get(img.id); // 정렬·정리로 옮겨졌을 수 있어 지금 위치로. 프레임에서 빠진 사진은 건너뛰어요
+        if (!img) continue;
         const near = marks.filter((m) => Math.abs(m.x - img.x) < img.width * 0.3 && Math.abs(m.y - img.y) < img.height * 0.3);
         if (used && !near.length) {
           const r = await geo.rect(img);
@@ -707,18 +719,53 @@
           const sh = await api.createShape({
             shape: 'rectangle', content: '<p><strong>' + COPY_MARK + '</strong></p>',
             x: r.x, y: r.y, width: r.w, height: r.h,
-            style: { fillColor: '#8a8a8a', fillOpacity: 0.6, borderOpacity: 0, color: '#ffffff', fontSize: Math.max(24, Math.round(r.w * 0.1)), textAlign: 'center', textAlignVertical: 'middle' },
+            style: { fillColor: '#8a8a8a', fillOpacity: job.source ? 0.5 : 0.6, borderOpacity: 0, color: '#ffffff', fontSize: Math.max(24, Math.round(r.w * 0.1)), textAlign: 'center', textAlignVertical: 'middle' },
           });
           await attachToFrame(sh, img);
-          marks.push(sh);
-          added++;
+          if (job.source) await joinGroup(img, sh);
+          marks.push(sh); kept.add(sh.id);
+          added++; if (job.source) source++;
+        } else if (used) {
+          near.forEach((m) => kept.add(m.id));
+          // 사진과 어긋났으면(크기 정리 등) 다시 맞춰요.
+          const m = near[0];
+          if (Math.abs(m.x - img.x) > 4 || Math.abs(m.y - img.y) > 4 || Math.abs(m.width - img.width) > 4 || Math.abs(m.height - img.height) > 4) {
+            try { await removeMark(m); kept.delete(m.id); marksByFrame.set(frame.id, marks.filter((x) => x.id !== m.id)); } catch (e) { /* 다음에 */ }
+            const r = await geo.rect(img);
+            if (r) {
+              const sh = await api.createShape({ shape: 'rectangle', content: '<p><strong>' + COPY_MARK + '</strong></p>', x: r.x, y: r.y, width: r.w, height: r.h,
+                style: { fillColor: '#8a8a8a', fillOpacity: job.source ? 0.5 : 0.6, borderOpacity: 0, color: '#ffffff', fontSize: Math.max(24, Math.round(r.w * 0.1)), textAlign: 'center', textAlignVertical: 'middle' } });
+              await attachToFrame(sh, img);
+              if (job.source) await joinGroup(img, sh);
+              marksByFrame.get(frame.id).push(sh); kept.add(sh.id);
+            }
+          }
         } else if (!used && near.length) {
-          for (const m of near) { await api.remove(m); removed++; }
+          for (const m of near) { await removeMark(m); removed++; }
           marksByFrame.set(frame.id, marks.filter((m) => !near.includes(m)));
         }
       }
     }
-    return { added, removed };
+    // 전체를 맞출 때: 사진과 떨어져 혼자 남은 덮개(제품을 옮기거나 지운 자리)는 걷어요.
+    if (full) {
+      for (const [, marks] of marksByFrame) for (const m of marks) {
+        if (kept.has(m.id)) continue;
+        try { await removeMark(m); removed++; } catch (e) { /* 이미 없음 */ }
+      }
+    }
+    return { added, removed, source };
+  }
+  // 덮개를 지워요. 제품 묶음에 들어 있으면 묶음에서 빼고 나머지는 다시 묶어요.
+  async function removeMark(m) {
+    const t = await api.getById(m.id);
+    let rest = null;
+    if (t.groupId) {
+      const g = await api.getById(t.groupId);
+      rest = (await api.groupItems(g)).filter((x) => x.id !== t.id);
+      await api.ungroup(g);
+    }
+    await api.remove(await api.getById(m.id));
+    if (rest && rest.length > 1) await api.group(await getItems(rest.map((x) => x.id)));
   }
 
   // ---------- 제품명만 쓰면 사진 끌어오기 ----------
@@ -916,6 +963,8 @@
       const bn = baseName(name);
       let key = basePos.has(bn) ? basePos.get(bn) + (pos.has(n) ? pos.get(n) : 9e5) / 1e6 : Infinity;
       if (!im.groupId && cap) members = [im, cap];
+      // 사진을 덮은 회색 '착장 사용' 덮개는 묶여 있지 않아도 제품과 같이 옮겨요.
+      for (const k of kids) if (isCopyMark(k) && !members.includes(k) && Math.abs(k.x - im.x) < im.width * 0.3 && Math.abs(k.y - im.y) < im.height * 0.3) members.push(k);
       prods.push({ im, members, name, key, cur: im.y * 1e6 + im.x });
     }
     // 이 보드 제품의 절반도 라인시트에 없으면 다른 시즌 보드로 보고 건드리지 않아요. (배치가 통째로 바뀌는 사고 방지)
@@ -1285,7 +1334,7 @@
     strip, api, sleep, parseSeason, seasonOrder, getConfig, saveConfig, outfitSeasons, detectSeason,
     fingerprint, buildIndex, pmap, classify, scanOutfits, audit, nameOf,
     hasStar, hasTag, hasCaption, addStar, addPrevTag, joinGroup, movePrevTagAbove,
-    normName, baseName, shootOrder, suggestFor, syncCopies, placeFromName, findByName, COPY_MARK,
+    normName, baseName, shootOrder, suggestFor, syncCopies, placeFromName, findByName, COPY_MARK, isCopyMark, removeMark,
     resetTitles: () => { titleCache.at = 0; }, resetGrid: (id) => { if (id) gridCache.delete(id); else gridCache.clear(); }, lineSheetFor, sheetLineSheet, sheetMarkUsed, sheetCall, sheetSync, applyRenames, removePrevTag, parseLineSheet, sortByLineSheet, kindFromTitle, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
   };
 })(window);

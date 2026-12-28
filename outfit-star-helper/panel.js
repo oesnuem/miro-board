@@ -194,15 +194,15 @@
     html += '</ul></details>';
 
     if (lastIndex && lastIndex.copies && lastIndex.copies.size) {
-      html += '<h2>실물 복제 탭</h2><div class="muted">착장에 쓴 제품은 회색 "착장 사용"으로 덮고, 착장에서 뺀 제품은 덮개를 걷어요.</div>' +
-        '<div class="row"><button id="syncCopies">실물 복제 탭 다시 맞추기</button></div>';
+      html += '<h2>착장에 쓴 제품 회색 표시</h2><div class="muted">착장에 쓴 제품은 시즌 보드와 실물 복제 탭에서 회색 "착장 사용"으로 덮고, 착장에서 뺀 제품은 덮개를 걷어요.</div>' +
+        '<div class="row"><button id="syncCopies">회색 표시 다시 맞추기</button></div>';
     }
     $('results').innerHTML = html;
     if ($('syncCopies')) $('syncCopies').onclick = async () => {
-      status('실물 복제 탭 맞추는 중…');
+      status('회색 표시 맞추는 중…');
       const used = new Set(res.scan.images.map((o) => o.fp).filter(Boolean));
       const r = await C.syncCopies(lastIndex, used, true);
-      status('실물 복제 탭: 회색 처리 ' + r.added + '개 · 덮개 걷기 ' + r.removed + '개');
+      status('시즌 보드·실물 복제 탭: 회색 처리 ' + r.added + '개 · 덮개 걷기 ' + r.removed + '개');
     };
     if ($('fixStars')) $('fixStars').onclick = () => fix('missingStar', C.addStar, '별표');
     if ($('fixTags')) $('fixTags').onclick = () => fix('missingTag', C.addPrevTag, '이전시즌 태그');
