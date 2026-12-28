@@ -367,9 +367,17 @@
         else fresh.push(it);
       }
       // 회색 덮개째 복사해 착장안에 붙여 넣었으면, 착장안에 들어온 덮개는 지워요.
+      const strayMarks = new Map();
       for (const i of fresh) {
-        if (C.isCopyMark(i) && fcOf(i.parentId) && fcOf(i.parentId).kind === 'outfit') { try { await C.removeMark(i); } catch (e) { /* 무시 */ } }
+        const inOutfit = fcOf(i.parentId) && fcOf(i.parentId).kind === 'outfit';
+        if (!inOutfit) continue;
+        if (C.isCopyMark(i)) strayMarks.set(i.id, i);
+        // 사진만 이벤트로 들어온 경우: 같은 묶음에 든 덮개도 찾아요.
+        if (i.type === 'image' && i.groupId) {
+          try { for (const m of await C.api.groupItems(await C.api.getById(i.groupId))) if (C.isCopyMark(m)) strayMarks.set(m.id, m); } catch (e) { /* 무시 */ }
+        }
       }
+      for (const m of strayMarks.values()) { try { await C.removeMark(m); } catch (e) { /* 무시 */ } }
       const now = Date.now();
       const seen = new Set();
       const mine = fresh.filter((i) => {
@@ -690,7 +698,7 @@
     });
     const queueOutfit = (items) => {
       if (window.__oshDebug) notify('[디버그] 이벤트 ' + (items || []).map((i) => i.type).join(','));
-      const cand = (items || []).filter((i) => i.type === 'image' || i.type === 'group');
+      const cand = (items || []).filter((i) => i.type === 'image' || i.type === 'group' || C.isCopyMark(i));
       if (!cand.length) return;
       pending.push(...cand);
       clearTimeout(timer);
