@@ -489,6 +489,68 @@
     broadcastChanged();
   }
 
+  // 시즌 보드를 고르고 한 번 누르면: 사진 크기 · 제품명 글꼴/크기 · 특이사항 글씨 · 🟢 위치 · 그룹 · (NEW 시즌 보드는) 라인시트 순 정렬까지
+  async function framesFromSelection() {
+    const sel = await miro.board.getSelection();
+    const ids = new Set(sel.filter((i) => i.type === 'frame').map((i) => i.id));
+    for (const i of sel) if (i.type !== 'frame' && i.parentId) ids.add(i.parentId); // 보드 안의 사진을 골라도 그 보드로 봐요
+    const frames = [];
+    for (const id of ids) { const f = await C.api.getById(id).catch(() => null); if (f && f.type === 'frame') frames.push(f); }
+    return frames;
+  }
+  async function runAll() {
+    const st = (m) => { $('allStatus').textContent = m || ''; };
+    try {
+      cfg = await C.getConfig();
+      const frames = await framesFromSelection();
+      if (!frames.length) { st('정리할 시즌 보드(프레임)를 먼저 클릭해서 선택해 주세요.'); return; }
+      const box = cfg.productBox || T.DEFAULT_BOX;
+      let html = '';
+      for (const f0 of frames) {
+        const label = await frameLabel(f0);
+        const fc = cfg.frames[f0.id];
+        if (fc && fc.kind === 'outfit') { html += '<h3>' + esc(label) + '</h3><p class="muted">착장안 보드는 자동으로 맞춰져서 여기서는 건너뛰어요.</p>'; continue; }
+        const lines = [];
+        // 1) 규격: 사진 크기, 제품명 글꼴·크기, 특이사항 글씨, 🟢, 그룹
+        let r = await T.tidy(f0, { box }, (d, t) => st(label + ' · 크기·글씨·그룹 맞추는 중 ' + d + ' / ' + t));
+        let changed = r.changed;
+        // 2) 라인시트 순 정렬 (그 시즌의 NEW 의류·ACC 보드만)
+        let sorted = null;
+        if (fc && (fc.kind === 'clothes' || fc.kind === 'acc') && fc.season) {
+          const items = await C.lineSheetFor(cfg, fc.season);
+          if (items) {
+            st(label + ' · 라인시트 순서로 정렬 중…');
+            sorted = await C.sortByLineSheet(await C.api.getById(f0.id), items, cfg);
+            // 정렬로 간격이 넓어졌으니, 옆 사진과 겹칠까 봐 크기를 못 맞췄던 사진을 다시 맞춰요.
+            if (!sorted.skipped && r.sizeSkipped.length) {
+              const r2 = await T.tidy(await C.api.getById(f0.id), { box }, (d, t) => st(label + ' · 남은 사진 크기 맞추는 중 ' + d + ' / ' + t));
+              changed += r2.changed; r = Object.assign(r2, { total: r.total });
+            }
+          } else lines.push('라인시트가 연결돼 있지 않아 정렬은 하지 않았어요.');
+        } else lines.push('라인시트 정렬은 이번 시즌 NEW 의류·ACC 보드(제목 예: <code>27SP 의류</code>)에서만 해요.');
+        if (sorted) {
+          lines.push(sorted.skipped
+            ? '제품 ' + (sorted.matched + sorted.unmatched) + '개 중 라인시트에 있는 게 ' + sorted.matched + '개뿐이라 정렬하지 않았어요.'
+            : '라인시트 순서로 정렬: ' + sorted.matched + '개' + (sorted.unmatched ? ', 라인시트에 없는 ' + sorted.unmatched + '개는 뒤로' : ''));
+        }
+        html += '<h3>' + esc(label) + '</h3><p class="muted">제품 ' + r.total + '개 · 크기·글씨·그룹을 맞춘 제품 ' + changed + '개 (사진 틀 ' + box.w + ' × ' + box.h + ')<br>' + lines.join('<br>') + '</p>';
+        if (r.sizeSkipped.length) html += '<details><summary>옆 사진과 겹쳐서 크기를 그대로 둔 사진 <span class="count">' + r.sizeSkipped.length + '</span></summary><ul>' +
+          r.sizeSkipped.map((q) => itemRow(capName(q) + ' (' + Math.round(q.img.height) + ')', q.img.id)).join('') + '</ul></details>';
+        if (r.skipped.length) html += '<details open><summary>정리하지 못한 제품 <span class="count">' + r.skipped.length + '</span></summary><ul>' +
+          r.skipped.map((s) => itemRow(capName(s.p) + ' — ' + s.why, s.p.img.id)).join('') + '</ul></details>';
+        if (r.noCaption.length) html += '<details><summary>제품명이 없는 사진 <span class="count">' + r.noCaption.length + '</span></summary><ul>' +
+          r.noCaption.map((q, k) => itemRow('사진 ' + (k + 1), q.img.id)).join('') + '</ul></details>';
+      }
+      $('allResults').innerHTML = html;
+      st('정리 완료');
+      broadcastChanged();
+    } catch (e) {
+      console.error(e);
+      const msg = e && e.message ? e.message : String(e);
+      st(/locking item/i.test(msg) ? '다른 사람이 이 보드의 제품을 선택하고 있어서 멈췄어요. 선택이 풀린 뒤 다시 눌러 주세요.' : '오류: ' + msg);
+    }
+  }
+
   async function runNormalize(frames) {
     const box = currentBox();
     let html = '';
@@ -567,7 +629,7 @@
     $('useBox').onchange = saveBox; $('boxW').onchange = saveBox; $('boxH').onchange = saveBox;
     $('normalizeSel').onclick = async () => { const f = await selectedFrames(); if (f.length) await runNormalize(f); };
     $('inspectSel').onclick = async () => { const f = await selectedFrames(); if (f.length) await runInspect(f); };
-    $('tidySel').onclick = async () => { const f = await selectedFrames(); if (f.length) await runTidy(f); };
+    $('allTidy').onclick = runAll;
     $('inspectAll').onclick = async () => {
       cfg = await C.getConfig();
       const ids = Object.entries(cfg.frames).filter(([, fc]) => fc.kind === 'clothes' || fc.kind === 'acc').map(([id]) => id);
