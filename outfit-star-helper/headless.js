@@ -444,7 +444,15 @@
   async function makeStrip(f, s) {
     const sh = await C.api.createShape({ shape: 'rectangle', content: '', x: f.x - f.width / 2 + s.x, y: f.y - f.height / 2 + s.y, width: s.width, height: s.height, style: s.style });
     try { await C.api.frameAdd(f, sh); } catch (e) { /* 무시 */ }
-    try { await miro.board.sendToBack(sh); } catch (e) { /* 무시 */ }
+    if (s.kind === 'cell') {
+      // 새 칸이 사진 위에 올라오지 않게, 그 칸에 놓인 사진·글씨를 다시 맨 앞으로 올려요. (sendToBack은 칸이 흰 보드 뒤로 숨는 경우가 있어서 쓰지 않아요)
+      try {
+        const fresh = await C.api.getById(f.id);
+        const over = (await C.api.get({ id: fresh.childrenIds })).filter((k) => k.type !== 'shape' && k.type !== 'group' && k.x != null &&
+          Math.abs(k.x - s.x) < s.width / 2 + 40 && Math.abs(k.y - s.y) < s.height / 2 + 40);
+        if (over.length) await miro.board.bringToFront(over);
+      } catch (e) { /* 무시 */ }
+    } else { try { await miro.board.sendToBack(sh); } catch (e) { /* 무시 */ } }
     gridSnap.set(sh.id, s);
     if (s.kind === 'col') { // 가로줄이 세로줄(착장 열)보다 아래에 있어야 칸을 눌렀을 때 착장 열이 잡혀요
       const rowIds = [...gridSnap].filter(([, v]) => v.frameId === s.frameId && v.kind === 'row').map(([k]) => k);
