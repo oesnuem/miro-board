@@ -86,8 +86,13 @@
   let titleCache = { at: 0, frames: null };
   async function framesWithTitles() {
     if (titleCache.frames && Date.now() - titleCache.at < 20000) return titleCache.frames;
-    let frames = [];
-    try { frames = await call(50, () => miro.board.get({ type: 'frame' })); } catch (e) { frames = titleCache.frames || []; }
+    let frames = null;
+    try { frames = await call(50, () => miro.board.get({ type: 'frame' })); }
+    catch (e) {
+      // 못 읽었을 때 '프레임 없음'으로 기억하면 착장안·시즌 보드가 없는 것처럼 보여요. 전에 읽은 것이 있으면 그걸 쓰고, 없으면 실패로 알려요.
+      if (titleCache.frames) return titleCache.frames;
+      throw e;
+    }
     titleCache = { at: Date.now(), frames };
     return frames;
   }
@@ -119,11 +124,23 @@
   }
 
   async function getConfig() {
-    let c = null;
-    try { c = await miro.board.getAppData(CONFIG_KEY); } catch (e) { /* 처음엔 비어 있음 */ }
+    // 보드를 막 열었을 때는 요청 한도에 걸려 설정을 못 읽을 수 있어요. 빈 설정으로 착각하지 않게 몇 번 다시 읽고, 끝내 못 읽으면 실패로 알려요.
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    let c = null, err = null;
+    for (const d of [0, 2000, 4000, 8000, 16000, 30000]) {
+      if (d) await wait(d);
+      try { c = await miro.board.getAppData(CONFIG_KEY); err = null; break; } catch (e) { err = e; }
+    }
+    if (err) throw err;
     c = c || {};
     let frames = normalizeFrames(c.frames);
-    try { frames = applyTitles(frames, await framesWithTitles()); } catch (e) { /* 제목을 못 읽으면 저장된 지정만 */ }
+    let titled = null;
+    for (const d of [0, 2000, 4000, 8000, 16000, 30000]) {
+      if (d) await wait(d);
+      try { titled = applyTitles(frames, await framesWithTitles()); err = null; break; } catch (e) { err = e; }
+    }
+    if (err) throw err;
+    frames = titled;
     return { colWidth: Number(c.colWidth) || DEFAULTS.colWidth, frames, notifyUnknown: c.notifyUnknown !== false,
       linesheets: c.linesheets || {}, lastAutoApply: c.lastAutoApply || 0, sheetApi: c.sheetApi || '', lastRenameAt: c.lastRenameAt || 0,
       autoTidy: c.autoTidy !== false,
