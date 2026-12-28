@@ -426,6 +426,7 @@
     for (const id of ids) {
       $('lsStatus').textContent = '정렬 중…';
       const r = await C.sortByLineSheet(await C.api.getById(id), items, cfg);
+      if (r.skipped && r.manual) { msg.push('카테고리 제목으로 나눠 배치해 둔 보드라 정렬하지 않았어요 (배치 유지)'); continue; }
       if (r.skipped) { msg.push('제품 ' + (r.matched + r.unmatched) + '개 중 라인시트에 있는 게 ' + r.matched + '개뿐이라 정렬하지 않았어요 (다른 시즌 보드 같아요)'); continue; }
       msg.push('제품 ' + (r.matched + r.unmatched) + '개 중 ' + r.matched + '개 라인시트 순서' + (r.unmatched ? ', 라인시트에 없는 ' + r.unmatched + '개는 뒤로' : ''));
     }
@@ -532,7 +533,8 @@
         } else lines.push('라인시트 정렬은 이번 시즌 NEW 의류·ACC 보드(제목 예: <code>27SP 의류</code>)에서만 해요.');
         if (sorted) {
           lines.push(sorted.skipped
-            ? '제품 ' + (sorted.matched + sorted.unmatched) + '개 중 라인시트에 있는 게 ' + sorted.matched + '개뿐이라 정렬하지 않았어요.'
+            ? (sorted.manual ? '카테고리 제목으로 나눠 배치해 둔 보드라 라인시트 순 정렬은 하지 않았어요. (배치 유지)'
+              : '제품 ' + (sorted.matched + sorted.unmatched) + '개 중 라인시트에 있는 게 ' + sorted.matched + '개뿐이라 정렬하지 않았어요.')
             : '라인시트 순서로 정렬: ' + sorted.matched + '개' + (sorted.unmatched ? ', 라인시트에 없는 ' + sorted.unmatched + '개는 뒤로' : ''));
         }
         html += '<h3>' + esc(label) + '</h3><p class="muted">제품 ' + r.total + '개 · 크기·글씨·그룹을 맞춘 제품 ' + changed + '개 (사진 틀 ' + box.w + ' × ' + box.h + ')<br>' + lines.join('<br>') + '</p>';

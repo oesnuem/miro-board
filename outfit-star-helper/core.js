@@ -917,6 +917,11 @@
     // 이 보드 제품의 절반도 라인시트에 없으면 다른 시즌 보드로 보고 건드리지 않아요. (배치가 통째로 바뀌는 사고 방지)
     const hit = prods.filter((p) => isFinite(p.key)).length;
     if (!prods.length || hit < prods.length * 0.5) return { moved: 0, matched: hit, unmatched: prods.length - hit, skipped: true };
+    // 카테고리 제목(아우터 / 니트 / 팬츠…)으로 나눠 손으로 배치해 둔 보드는 건드리지 않아요. (배치가 통째로 사라지는 사고 방지)
+    const prodIds = new Set(prods.flatMap((p) => p.members.map((m) => m.id)));
+    const heads = kids.filter((k) => k.type === 'text' && !prodIds.has(k.id) && ((k.style && k.style.fontSize) || 0) > 60 &&
+      strip(k.content).length >= 2 && !/⭐|🟢|1f7e2/i.test(k.content || '') && k.y > frame.height * 0.35);
+    if (heads.length >= 2) return { moved: 0, matched: hit, unmatched: prods.length - hit, skipped: true, manual: true };
     prods.sort((a, b) => (a.key - b.key) || (a.cur - b.cur));
     const box = cfg.productBox || DEFAULTS.productBox;
     const CW = box.w + 160, CH = box.h + 260, M = 250;

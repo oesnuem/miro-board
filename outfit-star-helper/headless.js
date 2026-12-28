@@ -221,6 +221,7 @@
       }
       const idx = await ensureIndex(cfg);
       let tags = 0, stars = 0, caps = 0, removed = 0, untag = 0;
+      const usedFps = new Set();
       for (const season of seasons) {
         const res = await C.audit(cfg, idx, season);
         for (const w of res.wrongStars) for (const m of w.marks) { try { await C.api.remove(m.item); removed++; } catch (e) { /* 이미 없음 */ } }
@@ -230,8 +231,16 @@
         for (const o of res.missingCaption) { if (await C.addCaption(o)) caps++; }
         res.scan.images.forEach((o) => handledAt.set(o.item.id, Date.now()));
         queueSheet(season, res.scan.images, true);
+        res.scan.images.forEach((o) => { if (o.fp) usedFps.add(o.fp); });
       }
+      // 실물 복제 탭: 착장에 쓴 제품은 회색 덮개, 착장에서 뺀 제품은 덮개 걷기 (보드를 열 때 전체를 맞춰요)
+      let copyMsg = '';
+      try {
+        const cr = await C.syncCopies(idx, usedFps, true);
+        if (cr.added || cr.removed) copyMsg = '실물 복제 탭 ' + (cr.added ? '"착장 사용" 표시 ' + cr.added + '개' : '') + (cr.removed ? ' 표시 걷기 ' + cr.removed + '개' : '');
+      } catch (e) { console.error(e); }
       const parts = [];
+      if (copyMsg) parts.push(copyMsg);
       if (tags) parts.push('이전시즌 태그 ' + tags + '개');
       if (stars) parts.push('별표 ' + stars + '개');
       if (caps) parts.push('제품명 ' + caps + '개');
