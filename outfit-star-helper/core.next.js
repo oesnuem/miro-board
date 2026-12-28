@@ -912,7 +912,9 @@
         .filter((t) => t.y > bottom - 20 && isCaptionText(strip(t.content))).sort((a, b) => a.y - b.y)[0];
       const name = cap ? strip(cap.content) : '';
       const n = normName(name);
-      let key = pos.has(n) ? pos.get(n) : basePos.has(baseName(name)) ? basePos.get(baseName(name)) + 0.5 : Infinity;
+      // 제품은 라인시트에 처음 나오는 순서대로, 같은 제품의 컬러는 흩어지지 않게 한데 모아서(컬러끼리는 라인시트 순서) 놓아요.
+      const bn = baseName(name);
+      let key = basePos.has(bn) ? basePos.get(bn) + (pos.has(n) ? pos.get(n) : 9e5) / 1e6 : Infinity;
       if (!im.groupId && cap) members = [im, cap];
       prods.push({ im, members, name, key, cur: im.y * 1e6 + im.x });
     }
@@ -967,24 +969,30 @@
           rows.forEach((r) => r.items.forEach((p, k) => { if (k) (baseName(p.name) === baseName(r.items[k - 1].name) && p.name ? same : diff).push(p.im.x - r.items[k - 1].im.x); }));
           const s1 = med(same, boxS.w + 40), s2 = Math.max(med(diff, s1 + 200), s1);
           const left = Math.min(...list.map((p) => p.im.x - p.im.width / 2)), right = Math.max(...list.map((p) => p.im.x + p.im.width / 2));
-          const target = [];
-          let row = 0, x = null, prev = null;
-          for (let k = 0; k < order.length; k++) {
-            const p = order[k], w = p.im.width;
-            const sameStyle = prev && p.name && baseName(p.name) === baseName(prev.name);
-            let nx = x === null ? left + w / 2 : x + (sameStyle ? s1 : s2);
-            if (!sameStyle && x !== null) { // 새 제품 묶음이 이 줄에 다 안 들어가면 다음 줄로
-              let n = 1; while (k + n < order.length && order[k + n].name && baseName(order[k + n].name) === baseName(p.name)) n++;
-              if (nx + (n - 1) * s1 + w / 2 > right + 5 && left + w / 2 + (n - 1) * s1 + w / 2 <= right + 5) { row++; nx = left + w / 2; }
+          // 제품 묶음 사이 간격을 원래대로 → 조금씩 좁혀 가며, 원래 줄 수 안에 들어가고 메모·스티커와 안 겹치는 배치를 찾아요.
+          const layout = (gap) => {
+            const target = [];
+            let row = 0, x = null, prev = null;
+            for (let k = 0; k < order.length; k++) {
+              const p = order[k], w = p.im.width;
+              const sameStyle = prev && p.name && baseName(p.name) === baseName(prev.name);
+              let nx = x === null ? left + w / 2 : x + (sameStyle ? s1 : gap);
+              if (!sameStyle && x !== null) { // 새 제품 묶음이 이 줄에 다 안 들어가면 다음 줄로
+                let n = 1; while (k + n < order.length && order[k + n].name && baseName(order[k + n].name) === baseName(p.name)) n++;
+                if (nx + (n - 1) * s1 + w / 2 > right + 5 && left + w / 2 + (n - 1) * s1 + w / 2 <= right + 5) { row++; nx = left + w / 2; }
+              }
+              if (nx + w / 2 > right + 5) { row++; nx = left + w / 2; }
+              target.push({ x: nx, row });
+              x = nx; prev = p;
             }
-            if (nx + w / 2 > right + 5) { row++; nx = left + w / 2; }
-            target.push({ x: nx, row });
-            x = nx; prev = p;
-          }
-          // 다시 놓을 자리에 메모·스티커 같은 다른 것이 있으면 겹치니까, 그럴 땐 원래 자리만 서로 바꿔요.
-          const clash = target.some((t, k) => { const w = order[k].im.width, hgt = order[k].im.height, ty = (rows[t.row] || rows[0]).y;
-            return obstacles.some((o) => Math.abs(o.x - t.x) < ((o.width || 0) + w) / 2 && Math.abs(o.y - ty) < ((o.height || 0) + hgt) / 2); });
-          const fits = row < rows.length && !clash;
+            if (row >= rows.length) return null;
+            const clash = target.some((t, k) => { const w = order[k].im.width, hgt = order[k].im.height, ty = rows[t.row].y;
+              return obstacles.some((o) => Math.abs(o.x - t.x) < ((o.width || 0) + w) / 2 && Math.abs(o.y - ty) < ((o.height || 0) + hgt) / 2); });
+            return clash ? null : target;
+          };
+          let target = null;
+          for (const gap of [s2, (s1 + s2) / 2, s1 + 150, s1 + 80, s1 + 30]) { if (gap >= s1 && gap <= s2 + 1) { target = layout(gap); if (target) break; } }
+          const fits = !!target;
           if (fits) relaid++;
           if (dry) plan.push({ head: strip((heads.find((h) => sections.get(h.id) === list) || {}).content), fits, before: rows.flatMap((r) => r.items).map((p) => p.name), after: order.map((p) => p.name) });
           for (let k = 0; k < order.length; k++) {
