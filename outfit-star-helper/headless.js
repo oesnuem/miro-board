@@ -42,11 +42,20 @@
     } catch (e) { console.log('[별표 도우미]', msg); }
   }
 
+  // 지금 백그라운드가 무엇을 하고 있는지 패널 맨 위에 보여 주려고 적어 둬요. (10초마다 살아 있다는 표시)
+  const bg = { text: '시작하는 중', index: 'wait', grid: 'wait' };
+  function beat(text) {
+    if (text) bg.text = text;
+    try { localStorage.setItem('osh-status', JSON.stringify({ at: Date.now(), text: bg.text, index: bg.index, grid: bg.grid })); } catch (e) { /* 무시 */ }
+  }
+  setInterval(() => beat(), 10000);
+  beat();
   async function ensureIndex(cfg) {
     if (index) return index;
     if (!indexing) {
-      indexing = C.buildIndex(cfg).then((idx) => { index = idx; indexing = null; return idx; })
-        .catch((e) => { indexing = null; throw e; });
+      bg.index = 'building'; beat('시즌 보드 제품 목록을 만드는 중 (이게 끝나야 사진·⭐·태그가 들어와요)');
+      indexing = C.buildIndex(cfg).then((idx) => { index = idx; indexing = null; bg.index = 'ready'; beat('준비 완료'); return idx; })
+        .catch((e) => { indexing = null; bg.index = 'error'; beat('제품 목록을 만들다 멈췄어요: ' + (e && e.message ? e.message : e)); throw e; });
     }
     return indexing;
   }
@@ -531,6 +540,7 @@
     }
     for (const id of [...gridSnap.keys()]) if (!seen.has(id) && !gridLost.has(id)) gridSnap.delete(id);
     dbg('격자 줄 ' + gridSnap.size + '개 기억, 바로잡을 줄 ' + fix.length + ', 다시 만든 줄 ' + remade);
+    bg.grid = 'ready'; beat();
     if (fix.length) queueGrid(fix, false);
   }
   function queueGrid(ids, lost) {
@@ -752,7 +762,7 @@
   }
 
   init();
-  prebuildSoon(4000);
+  prebuildSoon(8000);
   autoApplySoon(15000, false);
-  snapGridSoon(25000);
+  snapGridSoon(1500); // 격자부터 확인해요 (금방 끝나요)
 })();

@@ -29,10 +29,23 @@
     li.push(outfit ? season + ' 착장안 흰 보드 ' + outfit + '개' : '<span class="warn">착장안 첫 흰 보드 제목을 시즌(예: 27SP)으로 달아 주세요</span>');
     li.push(clothes ? season + ' NEW 시즌 보드 ' + clothes + '개 (의류·ACC)' : '<span class="warn">' + esc(season || '시즌') + ' 의류 보드가 없어요</span>');
     li.push(cfg.sheetApi ? '구글 시트 라인시트 연결됨 (정렬 · 컨텐츠 파트 회색 처리)' : (ls ? '<span class="warn">구글 시트 미연결</span> · 붙여 넣은 라인시트 ' + ls.items.length + '개로 정렬만' : '<span class="warn">라인시트 없음 (3번에서 연결)</span>'));
-    $('statusList').innerHTML = li.map((x) => '<li>· ' + x + '</li>').join('');
+    $('statusList').innerHTML = li.map((x) => '<li>· ' + x + '</li>').join('') + '<li id="bgLine"></li>';
+    renderBg();
     $('pdfSeason').textContent = (season ? season + ' ' : '') + '착장안 전체 PDF 만들기';
     $('lsBoardName').textContent = (season || '27SP') + ' 의류';
   }
+  // 백그라운드(자동 처리)가 지금 준비됐는지 보여 줘요. 보드를 연 직후에는 준비에 몇 분 걸려요.
+  function renderBg() {
+    const el = $('bgLine');
+    if (!el) return;
+    let s = null;
+    try { s = JSON.parse(localStorage.getItem('osh-status') || 'null'); } catch (e) { /* 무시 */ }
+    const age = s ? Math.round((Date.now() - s.at) / 1000) : null;
+    if (!s || age > 45) el.innerHTML = '· <span class="warn">자동 처리가 꺼져 있어요.</span> 이 패널을 닫았다 다시 열거나 보드를 새로고침해 주세요.';
+    else if (s.index === 'ready' && s.grid === 'ready') el.innerHTML = '· <b>자동 처리 준비 완료</b> (칸에 제품명을 쓰면 사진이 들어와요)';
+    else el.innerHTML = '· <span class="warn">자동 처리 준비 중…</span> ' + esc(s.text || '') + (s.grid === 'ready' ? '' : ' · 격자 확인 중');
+  }
+  setInterval(renderBg, 3000);
   function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
   async function zoomTo(id) {
