@@ -433,7 +433,8 @@
 
   // ---------- 제품명 ----------
   // 띄어쓰기·대소문자를 무시하고 비교해요. 예) "브리즈 울롤넥탑_Red" = "브리즈울롤넥탑_red"
-  const normName = (s) => strip(s).replace(/\s+/g, '').toLowerCase();
+  // 맥에서 붙여 넣은 제품명은 한글 자모가 풀린 형태(NFD)로 저장돼 있기도 해서, 합친 형태(NFC)로 맞춰서 비교해요.
+  const normName = (s) => strip(s).normalize('NFC').replace(/\s+/g, '').toLowerCase();
   // 컬러를 뺀 제품 이름: 마지막 '_' 앞부분. 예) "브리즈울롤넥탑_red" → "브리즈울롤넥탑"
   const baseName = (s) => { const n = normName(s); const i = n.lastIndexOf('_'); return i > 0 ? n.slice(0, i) : n; };
   const colorOf = (s) => { const n = strip(s); const i = n.lastIndexOf('_'); return i > 0 ? n.slice(i + 1) : ''; };
@@ -752,7 +753,7 @@
     await attachToFrame(img, textItem);
     // 쓴 글씨를 다른 제품명과 같은 모양으로: 시즌 보드의 정확한 이름, Noto Sans 36 굵게, 가운데
     try {
-      textItem.content = '<p><strong>' + strip(hit.name).replace(/[<>&]/g, '') + '</strong></p>';
+      textItem.content = '<p><strong>' + strip(hit.name).normalize('NFC').replace(/[<>&]/g, '') + '</strong></p>';
       textItem.style = Object.assign({}, textItem.style, { fontFamily: 'noto_sans', fontSize: 36, textAlign: 'center' });
       await api.sync(textItem);
     } catch (e) { /* 모양을 못 바꿔도 사진은 그대로 */ }
