@@ -485,13 +485,14 @@
         const geoOf = (key) => { const p = key.split('|'); return { kind: p[0], x: +p[1], y: +p[2], width: +p[3], height: +p[4] }; };
         for (const s of q.strips) {
           seen.add(s.k.id);
-          if (gridSnap.has(s.k.id)) continue; // 처음 본 자리를 기준으로 삼아요
+          if (gridSnap.has(s.k.id)) { if (C.strip(s.k.content)) fix.push(s.k.id); continue; } // 처음 본 자리를 기준으로 삼아요
           let geo = { kind: s.kind, x: s.k.x, y: s.k.y, width: s.k.width, height: s.k.height };
           if (canon && !canon.includes(s.key)) { // 공통 자리에서 벗어난 줄 → 비어 있는 가장 가까운 자리로
             const cand = free.map(geoOf).filter((g) => g.kind === s.kind).sort((a, b) => (Math.abs(a.x - s.k.x) + Math.abs(a.y - s.k.y)) - (Math.abs(b.x - s.k.x) + Math.abs(b.y - s.k.y)))[0];
             if (cand) { geo = cand; free.splice(free.indexOf([cand.kind, cand.x, cand.y, cand.width, cand.height].join('|')), 1); fix.push(s.k.id); }
           }
           gridSnap.set(s.k.id, Object.assign({ frameId: q.f.id, style: Object.assign({}, s.k.style) }, geo));
+          if (C.strip(s.k.content) && !fix.includes(s.k.id)) fix.push(s.k.id); // 격자 줄에 쓴 글씨가 남아 있으면 칸 안으로 옮겨요
         }
         // 지워져서 없는 줄은 다시 만들어요.
         for (const key of free) {
@@ -646,6 +647,16 @@
         const ts = (ev.items || []).filter((i) => i.type === 'text');
         if (ts.length) queueName(ts.map((i) => i.id));
         queueOutfit(ev.items);
+      });
+    } catch (e) { /* 지원하지 않음 */ }
+    // 격자 줄에 글씨를 쓰거나 색을 채우는 건 미로가 따로 알려 주지 않아서, 그 줄의 선택이 풀릴 때 확인해요.
+    try {
+      let prevSel = [];
+      miro.board.ui.on('selection:update', (ev) => {
+        const cur = (ev.items || []).filter((i) => i.type === 'shape' && gridSnap.has(i.id)).map((i) => i.id);
+        const left = prevSel.filter((id) => !cur.includes(id));
+        prevSel = cur;
+        if (left.length) queueGrid(left, false);
       });
     } catch (e) { /* 지원하지 않음 */ }
     try {
