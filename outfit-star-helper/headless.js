@@ -215,20 +215,7 @@
       if (!seasons.length) return;
       cfg.lastAutoApply = Date.now();
       await C.saveConfig(cfg);
-      // 라인시트에서 바뀐 제품명·컬러명을 먼저 반영해요. (컨텐츠 파트 탭 → 미로 제품명)
-      if (cfg.sheetApi) {
-        try {
-          const sy = await C.sheetSync(cfg);
-          if (sy && sy.renames && sy.renames.length) {
-            const n = await C.applyRenames(sy.renames, cfg);
-            cfg.lastRenameAt = sy.now || Date.now();
-            await C.saveConfig(cfg);
-            index = null;
-            if (n) notify('라인시트에서 바뀐 제품명 ' + sy.renames.length + '개를 보드에 반영했어요. (글씨 ' + n + '개)');
-          }
-          if (sy && sy.mismatch) notify('라인시트와 컨텐츠 파트 탭의 제품 구성이 달라요. 컨텐츠 파트 탭을 다시 복사해 주세요.', true);
-        } catch (e) { console.error(e); dbg('라인시트 동기화 오류: ' + (e && e.message)); }
-      }
+      // 라인시트에서 바뀐 제품명·컬러명은 자동으로 바꾸지 않아요. 패널 3번 '라인시트와 똑같이 맞추기'를 눌렀을 때 한 번에 맞춰요.
       const idx = await ensureIndex(cfg);
       let tags = 0, stars = 0, caps = 0, removed = 0, untag = 0;
       const usedFps = new Set();

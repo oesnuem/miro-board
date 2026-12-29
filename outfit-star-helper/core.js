@@ -873,8 +873,14 @@
     if (!cfg.sheetApi) return null;
     return sheetCall(cfg, { action: 'sync', since: cfg.lastRenameAt || 0, season: sheetSeason(cfg, season) });
   }
+  // 지금까지 라인시트에서 바뀐 이름 기록 전부 (보드를 한 번에 맞출 때)
+  async function sheetRenamesAll(cfg, season) {
+    if (!cfg.sheetApi) return null;
+    return sheetCall(cfg, { action: 'sync', since: 0, season: sheetSeason(cfg, season) });
+  }
   // 라인시트에서 이름이 바뀐 제품의 미로 제품명(시즌 보드·착장안 전부)을 새 이름으로 바꿔요.
-  async function applyRenames(renames, cfg) {
+  // valid(지금 라인시트에 있는 이름 목록)를 주면: 이미 라인시트와 같은 이름은 건드리지 않고, 바뀐 기록을 순서대로 따라가 마지막 이름이 라인시트에 있을 때만 바꿔요.
+  async function applyRenames(renames, cfg, valid) {
     if (!renames || !renames.length) return 0;
     const texts = await api.get({ type: 'text' });
     const byName = new Map();
@@ -885,8 +891,19 @@
       byName.get(n).push(t);
     }
     let changed = 0;
-    for (const rn of renames) {
-      const list = byName.get(normName(rn.old)) || [];
+    const jobs = [];
+    if (valid) {
+      for (const [n, list] of byName) {
+        if (valid.has(n)) continue;
+        let k = n, nw = null;
+        for (const rn of renames) if (normName(rn.old) === k) { k = normName(rn.new); nw = rn.new; }
+        if (!nw || k === n || !valid.has(k)) continue;
+        jobs.push({ list, rn: { new: nw } });
+      }
+    } else {
+      for (const rn of renames) jobs.push({ list: byName.get(normName(rn.old)) || [], rn });
+    }
+    for (const { list, rn } of jobs) {
       for (const t of list) {
         const visible = strip(t.content);
         t.content = t.content.indexOf(visible) >= 0 ? t.content.replace(visible, rn.new) : '<p><strong>' + rn.new + '</strong></p>';
@@ -1352,6 +1369,6 @@
     fingerprint, buildIndex, pmap, classify, scanOutfits, audit, nameOf,
     hasStar, hasTag, hasCaption, addStar, addPrevTag, joinGroup, movePrevTagAbove,
     normName, baseName, shootOrder, suggestFor, syncCopies, placeFromName, findByName, COPY_MARK, isCopyMark, removeMark,
-    resetTitles: () => { titleCache.at = 0; }, resetGrid: (id) => { if (id) gridCache.delete(id); else gridCache.clear(); }, lineSheetFor, sheetLineSheet, sheetMarkUsed, sheetCall, sheetSync, applyRenames, removePrevTag, parseLineSheet, sortByLineSheet, kindFromTitle, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
+    resetTitles: () => { titleCache.at = 0; }, resetGrid: (id) => { if (id) gridCache.delete(id); else gridCache.clear(); }, lineSheetFor, sheetLineSheet, sheetMarkUsed, sheetCall, sheetSync, sheetRenamesAll, applyRenames, removePrevTag, parseLineSheet, sortByLineSheet, kindFromTitle, addCaption, sourceCaption, outfitOrder, snapToCell, gridOf,
   };
 })(window);

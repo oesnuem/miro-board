@@ -377,25 +377,35 @@
     $('lsStatus').textContent = clear ? '연결을 끊었어요.' : '연결을 저장했어요.';
     await lsInfo();
   }
-  // 라인시트에서 바뀐 제품명·컬러명을 컨텐츠 파트 탭과 미로 제품명에 반영해요.
+  // 라인시트와 똑같이 맞추기: 바뀐 제품명·컬러명을 보드 제품명에 반영하고, 시즌 보드를 라인시트 순서로 정렬해요.
   async function lsSync() {
+    const season = curSeason();
     cfg = await C.getConfig();
     if (!cfg.sheetApi) { $('lsStatus').textContent = '구글 시트와 연결해야 쓸 수 있어요.'; return; }
     try {
-      $('lsStatus').textContent = '라인시트 확인 중…';
-      const sy = await C.sheetSync(cfg);
+      $('lsStatus').textContent = '라인시트 읽는 중…';
+      const sy = await C.sheetRenamesAll(cfg, season);
+      const items = await C.sheetLineSheet(cfg, true, season);
+      if (!items || items.nosheet || !items.length) { $('lsStatus').textContent = season + ' 라인시트를 읽지 못했어요.'; return; }
+      const valid = new Set(items.map((i) => C.normName(i.name + '_' + i.color)));
       let n = 0;
-      if (sy.renames && sy.renames.length) {
-        $('lsStatus').textContent = '보드 제품명 바꾸는 중…';
-        n = await C.applyRenames(sy.renames, cfg);
-        cfg.lastRenameAt = sy.now || Date.now();
-        await C.saveConfig(cfg);
-        broadcastChanged();
+      if (sy && sy.renames && sy.renames.length) {
+        $('lsStatus').textContent = '보드 제품명 맞추는 중…';
+        n = await C.applyRenames(sy.renames, cfg, valid);
+        if (n) broadcastChanged();
       }
-      $('lsStatus').innerHTML = '컨텐츠 파트 탭 ' + (sy.updated || 0) + '칸 수정 · 보드 제품명 ' + n + '개 변경' +
-        (sy.renames && sy.renames.length ? '<br>' + sy.renames.slice(0, 8).map((r) => esc(r.old) + ' → ' + esc(r.new)).join('<br>') : '') +
-        (sy.mismatch ? '<br><span class="warn">라인시트와 컨텐츠 파트 탭의 제품 구성이 달라요(' + esc(sy.mismatch) + '). 컨텐츠 파트 탭을 다시 복사해 주세요.</span>' : '') +
-        (sy.skipped ? '<br><span class="warn">자동으로 못 맞춘 칸 ' + sy.skipped + '개 (순서가 바뀐 것 같아요)</span>' : '');
+      const ids = Object.entries(cfg.frames).filter(([, v]) => (v.kind === 'clothes' || v.kind === 'acc') && v.season === season).map(([id]) => id);
+      const msg = ['제품명·컬러명 ' + n + '개 변경'];
+      for (const id of ids) {
+        $('lsStatus').textContent = '라인시트 순서로 정렬 중…';
+        const r = await C.sortByLineSheet(await C.api.getById(id), items, cfg);
+        if (!(r.matched + r.unmatched)) continue;
+        if (r.sections) msg.push('카테고리 ' + r.sections + '개 안에서 라인시트 순서로 정렬 (자리를 옮긴 제품 ' + r.moved + '개' + (r.unmatched ? ', 라인시트에 없는 이름 ' + r.unmatched + '개' : '') + ')');
+        else if (r.skipped) msg.push('제품 ' + (r.matched + r.unmatched) + '개 중 라인시트에 있는 게 ' + r.matched + '개뿐이라 정렬하지 않았어요');
+        else msg.push('제품 ' + (r.matched + r.unmatched) + '개 중 ' + r.matched + '개 라인시트 순서' + (r.unmatched ? ', 라인시트에 없는 이름 ' + r.unmatched + '개는 뒤로' : ''));
+      }
+      if (!ids.length) msg.push(season + ' NEW 시즌 보드가 없어 정렬은 하지 않았어요');
+      $('lsStatus').textContent = msg.join(' / ');
     } catch (e) { console.error(e); $('lsStatus').textContent = '오류: ' + (e && e.message ? e.message : e); }
   }
 
@@ -662,7 +672,6 @@
     });
     $('auditSeason').onchange = () => { renderStatus(); lsInfo(); };
     $('lsSave').onclick = lsSave;
-    $('lsSort').onclick = lsSort;
     $('lsGray').onclick = lsGray;
     $('lsSync').onclick = lsSync;
     $('forceApply').onclick = () => { try { new BroadcastChannel('outfit-star-helper').postMessage('force-apply'); } catch (e) { /* 무시 */ } status('보드 이름 기준으로 맞추는 중… 끝나면 알림이 떠요. (1~3분)'); };
