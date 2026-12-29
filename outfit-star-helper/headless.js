@@ -195,6 +195,12 @@
     clearTimeout(autoTimer);
     autoTimer = setTimeout(() => autoApply(force), delay);
   }
+  // 착장안에서 제품을 지우거나 밖으로 뺐을 때: 잠깐 모았다가 회색 표시(시즌 보드·실물 복제·컨텐츠 파트 탭)를 다시 맞춰요.
+  let quietApply = false, resyncTimer = null;
+  function resyncSoon() {
+    clearTimeout(resyncTimer);
+    resyncTimer = setTimeout(() => { quietApply = true; autoApply(true); }, 12000);
+  }
   function sigOf(cfg) {
     return Object.entries(cfg.frames).filter(([, v]) => v.kind !== 'outfit').map(([id, v]) => id + v.kind + (v.season || '')).sort().join('|') + '#' +
       Object.entries(cfg.frames).filter(([, v]) => v.kind === 'outfit').map(([id, v]) => id + (v.season || '')).sort().join('|');
@@ -244,7 +250,8 @@
       if (removed) parts.push('시즌이 지난 제품의 별표 ' + removed + '개 정리');
       if (untag) parts.push('이번 시즌 제품의 이전시즌 태그 ' + untag + '개 떼기');
       if (parts.length) notify('보드 이름(' + seasons.join(', ') + ') 기준으로 맞췄어요: ' + parts.join(', '));
-      else if (force) notify('보드 이름(' + seasons.join(', ') + ') 기준으로 확인했어요. 고칠 것이 없어요.');
+      else if (force && !quietApply) notify('보드 이름(' + seasons.join(', ') + ') 기준으로 확인했어요. 고칠 것이 없어요.');
+      quietApply = false;
     } catch (e) { console.error(e); dbg('autoApply 오류: ' + (e && e.message)); } finally { autoBusy = false; }
   }
 
@@ -729,6 +736,13 @@
         const ts = (ev.items || []).filter((i) => i.type === 'text');
         if (ts.length) queueName(ts.map((i) => i.id));
         queueOutfit(ev.items);
+        // 착장안에 있던 제품을 착장안 밖으로 끌어냈으면 회색 표시를 걷어요.
+        const out = (ev.items || []).filter((i) => i.type === 'image' && handledAt.has(i.id));
+        if (out.length) {
+          C.getConfig().then((cfg) => {
+            if (out.some((i) => (cfg.frames[i.parentId] || {}).kind !== 'outfit')) resyncSoon();
+          }).catch(() => {});
+        }
       });
     } catch (e) { /* 지원하지 않음 */ }
     // 격자 줄에 글씨를 쓰거나 색을 채우는 건 미로가 따로 알려 주지 않아서, 그 줄의 선택이 풀릴 때 확인해요.
@@ -764,6 +778,13 @@
       miro.board.ui.on('items:delete', (ev) => {
         const ids = (ev.items || []).map((i) => i.id).filter((id) => gridSnap.has(id));
         if (ids.length) queueGrid(ids, true);
+        // 착장안에 있던 제품 사진을 지웠으면 회색 표시를 걷어요.
+        const imgs = (ev.items || []).filter((i) => i.type === 'image');
+        if (imgs.length) {
+          C.getConfig().then((cfg) => {
+            if (imgs.some((i) => handledAt.has(i.id) || (cfg.frames[i.parentId] || {}).kind === 'outfit')) resyncSoon();
+          }).catch(() => {});
+        }
       });
     } catch (e) { /* 지원하지 않음 */ }
     // 다른 사람이(또는 다른 창에서) 프레임 제목을 바꾼 것도 1분 안에 알아채서 반영해요.
