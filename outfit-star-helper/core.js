@@ -802,7 +802,7 @@
     if (cands.length > 1) return { colors: cands.map((v) => colorOf(v.name)).filter(Boolean) };
     return null;
   }
-  async function placeFromName(textItem, index) {
+  async function placeFromName(textItem, index, floatFrame) {
     const found = findByName(index, textItem.content);
     if (!found) return null;
     if (!found.hit) return found;
@@ -815,6 +815,11 @@
     const w = src.width, h = src.height;
     const img = await api.createImage({ url: data, x: r.x, y: r.t - 30 - h / 2, width: w });
     await attachToFrame(img, textItem);
+    // 글씨가 흰 보드에 못 붙고 떠 있던 경우: 사진과 글씨를 그 흰 보드에 붙여 봐요.
+    if (floatFrame && !textItem.parentId) {
+      for (const it of [img, textItem]) { try { await api.frameAdd(await api.getById(floatFrame.id), it); } catch (e) { /* 잠겨 있으면 다음 확인 때 */ } }
+      try { textItem = await api.getById(textItem.id); } catch (e) { /* 그대로 */ }
+    }
     // 쓴 글씨를 다른 제품명과 같은 모양으로: 시즌 보드의 정확한 이름, Noto Sans 36 굵게, 가운데
     try {
       textItem.content = '<p><strong>' + strip(hit.name).normalize('NFC').replace(/[<>&]/g, '') + '</strong></p>';

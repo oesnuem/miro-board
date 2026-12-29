@@ -316,18 +316,32 @@
     try {
       me = me || (await whoAmI());
       const cfg = await C.getConfig();
-      const texts = (await C.api.get({ id: ids })).filter((t) => t.type === 'text' && isMine(t) &&
-        cfg.frames[t.parentId] && cfg.frames[t.parentId].kind === 'outfit' && C.strip(t.content).length >= 3 && !/⭐|이전시즌/.test(t.content));
+      const cand = (await C.api.get({ id: ids })).filter((t) => t.type === 'text' && isMine(t) && C.strip(t.content).length >= 3 && !/⭐|이전시즌/.test(t.content));
+      // 흰 보드에 붙지 못하고 보드 위에 뜬 글씨(다른 사람이 흰 보드를 선택 중이라 못 붙인 경우)도, 착장안 흰 보드 위에 있으면 처리해요.
+      const outfitFrames = [];
+      if (cand.some((t) => !t.parentId)) {
+        for (const [id, v] of Object.entries(cfg.frames)) { if (v.kind === 'outfit') { try { outfitFrames.push(await C.api.getById(id)); } catch (e) { /* 지워진 프레임 */ } } }
+      }
+      const texts = [];
+      for (let t of cand) {
+        if (t.parentId && cfg.frames[t.parentId] && cfg.frames[t.parentId].kind === 'outfit') { texts.push({ t, frame: null }); continue; }
+        if (t.parentId) continue;
+        const f = outfitFrames.find((o) => Math.abs(t.x - o.x) < o.width / 2 && Math.abs(t.y - o.y) < o.height / 2);
+        if (!f) continue;
+        try { await C.api.frameAdd(f, t); t = await C.api.getById(t.id); } catch (e) { /* 아직 잠겨 있으면 뜬 채로 진행 */ }
+        texts.push({ t, frame: f });
+      }
       if (!texts.length) return;
       const idx = await ensureIndex(cfg);
-      for (const t of texts) {
+      for (const { t, frame: floatFrame } of texts) {
         // 이미 사진 아래에 달린 제품명이면 건너뛰어요.
-        const frame = await C.api.getById(t.parentId);
+        const frame = floatFrame || await C.api.getById(t.parentId);
         const sibs = (await C.api.get({ id: frame.childrenIds })).filter((k) => k.type === 'image' && k.x != null);
-        const above = sibs.some((im) => Math.abs(im.x - t.x) < im.width * 0.6 && t.y - (im.y + im.height / 2) > -20 && t.y - (im.y + im.height / 2) < 250);
+        const tx = t.parentId ? t.x : t.x - (frame.x - frame.width / 2), ty = t.parentId ? t.y : t.y - (frame.y - frame.height / 2);
+        const above = sibs.some((im) => Math.abs(im.x - tx) < im.width * 0.6 && ty - (im.y + im.height / 2) > -20 && ty - (im.y + im.height / 2) < 250);
         if (above) { nameDone.add(t.id); continue; }
         const typed = C.strip(t.content);
-        const r = await C.placeFromName(t, idx);
+        const r = await C.placeFromName(t, idx, t.parentId ? null : frame);
         if (r && r.img) { nameDone.add(t.id); notify('"' + r.name + '" 사진을 넣었어요.'); } // 못 찾으면 고쳐 쓸 때 다시 찾아요
         else if (r && r.colors) notify('컬러를 붙여 써 주세요 (' + r.colors.map((x) => '_' + x).join(' ') + '): ' + typed, true);
         // 메모(medium, 숄더아님 등)에는 알리지 않고, 제품명처럼 보일 때만(이름_컬러, 또는 코트·패딩·팬츠…로 끝남) 알려요.
@@ -616,7 +630,10 @@
     const t = await C.api.createText({ content: '<p>' + txt.replace(/[<>&]/g, '') + '</p>',
       x: f.x - f.width / 2 + (col[0] + col[1]) / 2, y: f.y - f.height / 2 + row[0] + (row[1] - row[0]) * (head ? 0.5 : 0.86),
       width: Math.round((col[1] - col[0]) * 0.94), style: { fontSize: 36, textAlign: 'center', fontFamily: 'noto_sans' } });
-    try { await C.api.frameAdd(f, t); } catch (e) { /* 다른 사람이 흰 보드를 선택 중이면 그대로 둬요 */ }
+    // 다른 사람이 흰 보드를 선택 중이면 잠겨서 실패해요. 몇 번 더 해 보고, 끝내 못 붙여도 사진은 찾아 넣어요.
+    for (let k = 0; k < 3; k++) {
+      try { await C.api.frameAdd(f, t); break; } catch (e) { await new Promise((r) => setTimeout(r, 1200)); }
+    }
     if (!head) queueName([t.id]);
   }
   async function processGrid() {
