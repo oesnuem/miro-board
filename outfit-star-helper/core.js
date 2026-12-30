@@ -1048,6 +1048,24 @@
       members.forEach((m) => { if (m.type === 'image') taken.add(m.id); });
       prods.push({ im, members, name, key, cur: im.y * 1e6 + im.x });
     }
+    // '사진크기 참고용' 칸(사진이 아직 없는 제품 자리): 아래 제품명으로 어떤 제품인지 읽어서, 제품명과 묶어 사진 있는 제품처럼 같이 옮겨요.
+    // 사진이 그 위에 이미 놓여 있으면 그 제품 묶음에 넣어서 같이 따라가게 해요.
+    const isPh = (k) => k.type === 'shape' && /사진\s*크기\s*참고/.test(strip(k.content));
+    for (const ph of kids.filter(isPh)) {
+      if (prods.some((p) => p.members.includes(ph))) continue;
+      const over = prods.find((p) => Math.abs(p.im.x - ph.x) < ph.width * 0.3 && Math.abs(p.im.y - ph.y) < ph.height * 0.3);
+      if (over) { over.members.push(ph); over.regroup = true; continue; }
+      const bottom = ph.y + ph.height / 2;
+      let members = ph.groupId ? kids.filter((k) => k.groupId === ph.groupId) : [ph];
+      const cap = (ph.groupId ? members.filter((t) => t.type === 'text') : texts.filter((t) => !t.groupId && Math.abs(t.x - ph.x) < ph.width * 0.6 && t.y < bottom + ph.height * 0.5))
+        .filter((t) => t.y > bottom - 20 && isCaptionText(strip(t.content))).sort((a, b) => a.y - b.y)[0];
+      if (!cap) continue; // 제품명이 없는 참고용 칸은 그대로 둬요
+      const name = strip(cap.content), n = normName(name), bn = baseName(name);
+      const key = basePos.has(bn) ? basePos.get(bn) + (pos.has(n) ? pos.get(n) : 9e5) / 1e6 : Infinity;
+      const regroup = !ph.groupId;
+      if (regroup) members = [ph, cap];
+      prods.push({ im: ph, members, name, key, cur: ph.y * 1e6 + ph.x, regroup, placeholder: true });
+    }
     // 이 보드 제품의 절반도 라인시트에 없으면 다른 시즌 보드로 보고 건드리지 않아요. (배치가 통째로 바뀌는 사고 방지)
     const hit = prods.filter((p) => isFinite(p.key)).length;
     if (!prods.length || hit < prods.length * 0.5) return { moved: 0, matched: hit, unmatched: prods.length - hit, skipped: true };
@@ -1066,10 +1084,27 @@
           m.x += dx; m.y += dy; await api.sync(m); live.push(m);
         }
         if (live.length > 1) { try { await api.group(await getItems(live.map((m) => m.id))); } catch (e) { /* 묶지 못함 */ } }
+        p.done = true;
         return true;
       } catch (e) { failed.push(p.name || '(제품명 없음)'); return false; } // 한 제품이 안 옮겨져도 나머지는 계속해요
     };
     const failed = [];
+    // 자리는 그대로인데 묶음에 새로 넣을 것(참고용 칸 등)이 있는 제품은 묶기만 해요.
+    const regroupRest = async () => {
+      let n = 0;
+      if (dry) return prods.filter((p) => p.regroup).length;
+      for (const p of prods) {
+        if (!p.regroup || p.done) continue;
+        try {
+          const gids = new Set();
+          const live = [];
+          for (const m0 of p.members) { try { const m = await api.getById(m0.id); live.push(m); if (m.groupId) gids.add(m.groupId); } catch (e) { /* 지워짐 */ } }
+          for (const gid of gids) { try { await api.ungroup(await api.getById(gid)); } catch (e) { /* 이미 풀림 */ } }
+          if (live.length > 1) { await api.group(await getItems(live.map((m) => m.id))); n++; }
+        } catch (e) { failed.push(p.name || '(제품명 없음)'); }
+      }
+      return n;
+    };
     const unmatchedNames = prods.filter((p) => !isFinite(p.key)).map((p) => p.name || '(제품명 없음)');
     // 카테고리 제목(아우터 / 니트 / 팬츠…)으로 나눠 배치해 둔 보드는 배치를 그대로 두고, 카테고리 안에서만 라인시트 순서로 다시 놓아요.
     const prodIds = new Set(prods.flatMap((p) => p.members.map((m) => m.id)));
@@ -1107,7 +1142,9 @@
           const slots = rows.flatMap((r) => r.items.map((p) => ({ x: p.im.x, y: p.im.y })));
           const reading = new Map(rows.flatMap((r) => r.items).map((p, k) => [p.im.id, k]));
           const order = list.slice().sort((x, y) => (x.key - y.key) || (reading.get(x.im.id) - reading.get(y.im.id)));
-          if (order.every((p, k) => reading.get(p.im.id) === k)) continue; // 이미 라인시트 순서
+          // 같은 자리에 겹쳐 놓인 제품(정렬이 중간에 멈췄던 흔적 등)이 있으면 순서가 맞아도 다시 펼쳐 놓아요.
+          const stacked = rows.some((r) => r.items.some((p, k) => k && p.im.x - r.items[k - 1].im.x < Math.min(p.im.width, r.items[k - 1].im.width) * 0.5));
+          if (!stacked && order.every((p, k) => reading.get(p.im.id) === k)) continue; // 이미 라인시트 순서
           cats++;
           // 같은 제품(컬러만 다른 것)끼리는 붙이고, 다른 제품 사이는 띄워서 다시 놓아 봐요. 줄 수가 늘어나면 원래 자리만 서로 바꿔요.
           const same = [], diff = [];
@@ -1137,6 +1174,13 @@
           };
           let target = null;
           if (!hasFixed) for (const gap of [s2, (s1 + s2) / 2, s1 + 150, s1 + 80, s1 + 30]) { if (gap >= s1 && gap <= s2 + 1) { target = layout(gap); if (target) break; } }
+          if (!target && stacked) { // 겹친 자리는 오른쪽으로 한 칸씩 밀어서 펼쳐요
+            let k0 = 0;
+            for (const r of rows) {
+              for (let k = 1; k < r.items.length; k++) if (slots[k0 + k].x - slots[k0 + k - 1].x < s1 * 0.6) slots[k0 + k].x = slots[k0 + k - 1].x + s1;
+              k0 += r.items.length;
+            }
+          }
           const fits = !!target;
           if (fits) relaid++;
           if (dry) plan.push({ head: strip((heads.find((h) => sections.get(h.id) === listAll) || {}).content), fits, before: rows.flatMap((r) => r.items).map((p) => p.name), after: order.map((p) => p.name) });
@@ -1145,7 +1189,8 @@
             if (await moveTo(order[k], t.x, t.y)) moved++;
           }
         }
-        return { moved, matched: hit, unmatched: prods.length - hit, unmatchedNames, failed, sections: used.length, sorted: cats, relaid, plan, unassigned: prods.length - used.reduce((n, l) => n + l.length, 0) };
+        const grouped = await regroupRest();
+        return { moved, grouped, matched: hit, unmatched: prods.length - hit, unmatchedNames, failed, sections: used.length, sorted: cats, relaid, plan, unassigned: prods.length - used.reduce((n, l) => n + l.length, 0) };
       }
     }
     const box = cfg.productBox || DEFAULTS.productBox;
@@ -1164,7 +1209,8 @@
       const order = list.slice().sort((x, y) => (x.key - y.key) || (reading.get(x.im.id) - reading.get(y.im.id)));
       let moved = 0;
       for (let k = 0; k < order.length; k++) if (await moveTo(order[k], slots[k].x, slots[k].y)) moved++;
-      return { moved, matched: list.length, unmatched: unmatchedNames.length, unmatchedNames, failed, kept: true };
+      const grouped = await regroupRest();
+      return { moved, grouped, matched: list.length, unmatched: unmatchedNames.length, unmatchedNames, failed, kept: true };
     }
     prods.sort((a, b) => (a.key - b.key) || (a.cur - b.cur));
     const CW = box.w + 160, CH = box.h + 260, M = 250;
@@ -1188,7 +1234,8 @@
       if (!(await moveTo(p, tx, ty))) continue;
       moved++;
     }
-    return { moved, matched: prods.filter((p) => isFinite(p.key)).length, unmatched: 0, unmatchedNames, failed };
+    const grouped = await regroupRest();
+    return { moved, grouped, matched: prods.filter((p) => isFinite(p.key)).length, unmatched: 0, unmatchedNames, failed };
   }
 
   // ---------- 표시 달기 ----------

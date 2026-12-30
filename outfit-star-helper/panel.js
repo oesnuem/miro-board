@@ -403,6 +403,7 @@
         if (r.sections) msg.push('카테고리 ' + r.sections + '개 안에서 라인시트 순서로 정렬 (자리를 옮긴 제품 ' + r.moved + '개)');
         else if (r.skipped) msg.push('제품 ' + (r.matched + r.unmatched) + '개 중 라인시트에 있는 게 ' + r.matched + '개뿐이라 정렬하지 않았어요');
         else msg.push('제품 ' + r.matched + '개를 라인시트 순서로 정렬 (자리를 옮긴 제품 ' + r.moved + '개)');
+        if (r.grouped) msg.push('참고용 칸을 제품과 묶은 것 ' + r.grouped + '개');
         if (!r.skipped && r.unmatchedNames && r.unmatchedNames.length) msg.push('라인시트에 없어서 그대로 둔 제품 ' + r.unmatchedNames.length + '개: ' + r.unmatchedNames.slice(0, 8).join(', ') + (r.unmatchedNames.length > 8 ? ' …' : ''));
         if (r.failed && r.failed.length) msg.push('옮기지 못한 제품 ' + r.failed.length + '개: ' + r.failed.slice(0, 5).join(', ') + ' (다른 사람이 잡고 있거나 방금 지워졌을 수 있어요. 한 번 더 눌러 주세요)');
       }
