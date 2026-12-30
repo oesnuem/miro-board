@@ -529,13 +529,30 @@
     try {
       cfg = await C.getConfig();
       const frames = await framesFromSelection();
-      if (!frames.length) { st('정리할 시즌 보드(프레임)를 먼저 클릭해서 선택해 주세요.'); return; }
+      if (!frames.length) { st('정리할 보드(시즌 보드나 착장안 흰 보드)를 먼저 클릭해서 선택해 주세요. 보드 안의 제품을 하나 눌러도 돼요.'); return; }
       const box = cfg.productBox || T.DEFAULT_BOX;
       let html = '';
+      let anyOutfit = false;
       for (const f0 of frames) {
         const label = await frameLabel(f0);
         const fc = cfg.frames[f0.id];
-        if (fc && fc.kind === 'outfit') { html += '<h3>' + esc(label) + '</h3><p class="muted">착장안 보드는 자동으로 맞춰져서 여기서는 건너뛰어요.</p>'; continue; }
+        if (fc && fc.kind === 'outfit') {
+          // 착장안: 사진 크기·제품명 글씨를 맞추고, 제품을 칸 가운데로 옮긴 뒤, ⭐·이전시즌 태그·제품명·회색 표시를 다시 맞춰요.
+          const r = await T.tidy(f0, { box, outfit: true, maxCaptionW: Math.round((cfg.colWidth || 635) * 0.96) }, (d, t) => st(label + ' · 크기·글씨 맞추는 중 ' + d + ' / ' + t));
+          C.resetGrid(f0.id);
+          const fresh = await C.api.getById(f0.id);
+          const imgs = (await C.api.get({ id: fresh.childrenIds })).filter((k) => k.type === 'image' && k.x != null);
+          let snapped = 0, k = 0;
+          for (const im of imgs) {
+            st(label + ' · 칸 가운데로 맞추는 중 ' + (++k) + ' / ' + imgs.length);
+            try { if (await C.snapToCell(await C.api.getById(im.id), cfg)) snapped++; } catch (e) { /* 다른 사람이 잡고 있는 제품은 건너뛰어요 */ }
+          }
+          anyOutfit = true;
+          html += '<h3>' + esc(label) + '</h3><p class="muted">제품 ' + imgs.length + '개 · 크기·글씨를 맞춘 제품 ' + r.changed + '개 · 칸 가운데로 옮긴 제품 ' + snapped + '개<br>⭐ · 이전시즌 태그 · 제품명 · 회색 표시는 이어서 맞추는 중이에요. 끝나면 알림이 떠요. (1~3분)</p>';
+          if (r.noCaption.length) html += '<details><summary>제품명이 없는 사진 <span class="count">' + r.noCaption.length + '</span></summary><ul>' +
+            r.noCaption.map((q, n) => itemRow('사진 ' + (n + 1), q.img.id)).join('') + '</ul></details>';
+          continue;
+        }
         const lines = [];
         // 1) 규격: 사진 크기, 제품명 글꼴·크기, 특이사항 글씨, 🟢, 그룹
         let r = await T.tidy(f0, { box }, (d, t) => st(label + ' · 크기·글씨·그룹 맞추는 중 ' + d + ' / ' + t));
@@ -571,6 +588,7 @@
       $('allResults').innerHTML = html;
       st('정리 완료');
       broadcastChanged();
+      if (anyOutfit) { try { new BroadcastChannel('outfit-star-helper').postMessage('force-apply'); } catch (e) { /* 무시 */ } }
     } catch (e) {
       console.error(e);
       const msg = e && e.message ? e.message : String(e);
