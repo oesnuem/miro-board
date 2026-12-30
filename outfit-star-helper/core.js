@@ -42,8 +42,11 @@
   const PREV_TAG_COLOR = '#2dc75c';
   // 캐리재촬영 보드의 제품을 착장안에 쓰면 이전시즌 태그와 같은 모양으로 '캐리재촬영' 태그를 달아요. (⭐도 그대로)
   const CARRY_TAG_PLAIN = '캐리재촬영';
-  const tagHtml = (plain) => '<p><strong style="background-color:rgb(255,220,74)">' + plain + '</strong></p>';
-  const isTagText = (s) => s === PREV_TAG_PLAIN || s === CARRY_TAG_PLAIN;
+  // 모양은 보드 범례의 '캐리 재촬영' 태그와 같게: 갈색 바탕에 크림색 글씨. (범례에서 복사해 붙인 '캐리 재촬영'도 같은 태그로 봐요)
+  const CARRY_TAG_COLOR = '#fff6b6';
+  const tagHtml = (plain) => '<p><strong style="background-color:rgb(155,74,8)">' + plain + '</strong></p>';
+  const tagKind = (s) => { const z = String(s || '').replace(/\s/g, ''); return z === PREV_TAG_PLAIN || z === CARRY_TAG_PLAIN ? z : null; };
+  const isTagText = (s) => !!tagKind(s);
   const tagOfRole = (role) => (role === 'prev' ? PREV_TAG_PLAIN : role === 'carry' ? CARRY_TAG_PLAIN : null);
   const tagWidth = (plain, fs) => fs * (String(plain).length + 0.2);
 
@@ -534,7 +537,7 @@
         } else {
           const s = strip(k.content);
           if (s.includes(STAR_CHAR)) marks.push({ item: k, r });
-          else if (isTagText(s)) tags.push({ item: k, r, kind: s });
+          else if (isTagText(s)) tags.push({ item: k, r, kind: tagKind(s) });
           else if (s) texts.push({ item: k, r });
         }
       }
@@ -548,7 +551,7 @@
         if (!f) continue;
         const w = t.width || 0, h = t.height || 0;
         const r = { x: t.x, y: t.y, w, h, l: t.x - w / 2, t: t.y - h / 2, r: t.x + w / 2, b: t.y + h / 2 };
-        if (strip(t.content).includes(STAR_CHAR)) marks.push({ item: t, r }); else tags.push({ item: t, r, kind: strip(t.content) });
+        if (strip(t.content).includes(STAR_CHAR)) marks.push({ item: t, r }); else tags.push({ item: t, r, kind: tagKind(strip(t.content)) });
         api.frameAdd(f, t).catch(() => {});
       }
     } catch (e) { /* 못 읽으면 건너뜀 */ }
@@ -1363,7 +1366,7 @@
       x: spot.x,
       y: spot.y,
       width: tagWidth(plain, fs),
-      style: { fontSize: fs, textAlign: 'center', color: PREV_TAG_COLOR, fontFamily: 'noto_sans' },
+      style: { fontSize: fs, textAlign: 'center', color: plain === PREV_TAG_PLAIN ? PREV_TAG_COLOR : CARRY_TAG_COLOR, fontFamily: 'noto_sans' },
     });
     await attachToFrame(t, o.item);
     await joinGroup(o.item, t); // 이전시즌 태그는 사진과 묶어서 같이 움직여요
@@ -1398,7 +1401,7 @@
     if (t.groupId) { g = await api.getById(t.groupId); members = await api.groupItems(g); await api.ungroup(g); }
     const t2 = await api.getById(tag.id);
     t2.style.fontSize = fs;
-    t2.width = tagWidth(strip(t2.content) || PREV_TAG_PLAIN, fs);
+    t2.width = tagWidth(tagKind(strip(t2.content)) || PREV_TAG_PLAIN, fs);
     t2.x = spot.x; t2.y = spot.y;
     await api.sync(t2);
     if (members && members.length > 1) await api.group(await getItems(members.map((m) => m.id)));

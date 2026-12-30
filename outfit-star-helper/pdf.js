@@ -267,7 +267,7 @@
     const FONT = '"Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
     const rows = fd.rows, cols = fd.cols;
     const smallest = (list, v) => list.filter((r) => v >= r[0] && v < r[1]).sort((p, q) => (p[1] - p[0]) - (q[1] - q[0]))[0];
-    const isMark = (str) => !str || str.includes('⭐') || str === '이전시즌' || str === '캐리재촬영' || /^[\u{1F7E0}-\u{1F7EB}\u{1F534}-\u{1F535}\u26AA\u26AB]$/u.test(str);
+    const isMark = (str) => !str || str.includes('⭐') || str === '이전시즌' || str.replace(/\s/g, '') === '캐리재촬영' || /^[\u{1F7E0}-\u{1F7EB}\u{1F534}-\u{1F535}\u26AA\u26AB]$/u.test(str);
     const plain = (t) => parseText(t.content).map((l) => l.text).join(' ').trim();
 
     // 줄 나누기: '_' 뒤나 띄어쓰기에서 먼저 꺾고, 안 되면 글자 단위로 꺾어요.
@@ -323,7 +323,7 @@
         if (onProgress) onProgress(prepared, imgs.length);
         const aspect = crop ? crop.sw / crop.sh : im.width / im.height;
         // 이전시즌 태그는 보드처럼 사진 윗선에 걸치게 놓아요. (넥라인을 덜 가리게)
-        const ptag = texts.filter((t) => (plain(t) === '이전시즌' || plain(t) === '캐리재촬영') && Math.abs(t.x - im.x) < im.width / 2 + 80 &&
+        const ptag = texts.filter((t) => (plain(t) === '이전시즌' || plain(t).replace(/\s/g, '') === '캐리재촬영') && Math.abs(t.x - im.x) < im.width / 2 + 80 &&
           t.y >= im.y - im.height / 2 - 200 && t.y <= im.y + im.height / 2 + 80).sort((p, q) => Math.abs(p.y - im.y) - Math.abs(q.y - im.y))[0];
         const tagH = ptag ? ((ptag.style && ptag.style.fontSize) || 53) * s * 1.25 : 0;
         const tagSpace = ptag ? tagH * 0.35 + 0.2 : 0;
