@@ -201,20 +201,50 @@
     }
     throw new Error('미로 요청 한도에 계속 걸려요. 잠시 후 다시 시도해 주세요.');
   }
+  // ---------- 보드 한 번에 읽기 ----------
+  // 미로는 id 목록으로 읽으면 id 하나마다 50크레딧을 받아요(500개 = 25,000). 큰 보드를 프레임별로 읽으면 금방 1분 한도(100,000)에 걸려서
+  // 보드를 열 때 준비가 1분 넘게 걸렸어요. 보드 전체를 한 번에 읽는 호출은 50크레딧이라, 많이 읽을 때는 전체를 읽어 골라 써요.
+  const snap = { at: 0, map: null, p: null, gen: 0 };
+  const dirty = () => { snap.at = 0; snap.gen++; };
+  function snapshot() {
+    if (snap.map && Date.now() - snap.at < 2500) return Promise.resolve(snap.map);
+    if (!snap.p) {
+      const gen = snap.gen;
+      snap.p = call(50, () => miro.board.get()).then((all) => {
+        snap.map = new Map(all.map((i) => [i.id, i]));
+        snap.at = gen === snap.gen ? Date.now() : 0; // 읽는 사이에 뭔가 바뀌었으면 다음엔 다시 읽어요
+        snap.p = null;
+        return snap.map;
+      }).catch((e) => { snap.p = null; throw e; });
+    }
+    return snap.p;
+  }
+  async function bulkById(ids) {
+    const m = await snapshot();
+    const out = [], missing = [];
+    for (const id of ids) { const it = m.get(id); if (it) out.push(it); else missing.push(id); }
+    for (let k = 0; k < missing.length; k += 20) { // 방금 만든 요소 등 전체 목록에 아직 없는 것만 따로 읽어요
+      const ch = missing.slice(k, k + 20);
+      try { out.push(...(await call(50 * ch.length, () => miro.board.get({ id: ch })))); } catch (e) { /* 지워진 요소 */ }
+    }
+    return out;
+  }
+  const wr = (cost, fn) => call(cost, fn).then((v) => { dirty(); return v; }, (e) => { dirty(); throw e; });
   const api = {
-    get: (q) => call(50, () => miro.board.get(q)),
+    get: (q) => (q && Array.isArray(q.id) && q.id.length > 20) ? bulkById(q.id)
+      : call(q && Array.isArray(q.id) ? 50 * Math.max(1, q.id.length) : 50, () => miro.board.get(q)),
     getById: (id) => call(50, () => miro.board.getById(id)),
     dataUrl: (img) => call(200, () => img.getDataUrl('preview')),
-    createText: (o) => call(50, () => miro.board.createText(o)),
-    createShape: (o) => call(50, () => miro.board.createShape(o)),
-    createImage: (o) => call(500, () => miro.board.createImage(o)),
-    remove: (it) => call(50, () => miro.board.remove(it)),
+    createText: (o) => wr(50, () => miro.board.createText(o)),
+    createShape: (o) => wr(50, () => miro.board.createShape(o)),
+    createImage: (o) => wr(500, () => miro.board.createImage(o)),
+    remove: (it) => wr(50, () => miro.board.remove(it)),
     original: (img) => call(500, () => img.getDataUrl('original')),
     groupItems: (g) => call(50, () => g.getItems()),
-    frameAdd: (f, it) => call(50, () => f.add(it)),
-    sync: (it) => call(50, () => it.sync()),
-    group: (items) => call(50, () => miro.board.group({ items })),
-    ungroup: (g) => call(50, () => g.ungroup()),
+    frameAdd: (f, it) => wr(50, () => f.add(it)),
+    sync: (it) => wr(50, () => it.sync()),
+    group: (items) => wr(50, () => miro.board.group({ items })),
+    ungroup: (g) => wr(50, () => g.ungroup()),
   };
 
   // ---------- 유틸 ----------
@@ -236,10 +266,7 @@
   async function getItems(ids) {
     if (!ids || !ids.length) return [];
     // 여러 묶음을 한꺼번에 요청해요. (하나씩 차례로 읽으면 큰 보드에서 오래 걸려요)
-    const chunks = [];
-    for (let k = 0; k < ids.length; k += 500) chunks.push(ids.slice(k, k + 500));
-    const parts = await Promise.all(chunks.map((ch) => api.get({ id: ch })));
-    return [].concat(...parts);
+    return api.get({ id: ids });
   }
 
   // ---------- 이미지 지문 ----------
