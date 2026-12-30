@@ -1162,13 +1162,28 @@
             const m = med(sm, 0);
             gappy = m > 0 && sm.some((d) => d > m * 1.5);
           }
+          // 다른 제품(스타일) 사이는 반 칸쯤 띄워요. 붙어 있으면 순서가 맞아도 다시 놓아요.
+          const STYLE_GAP = boxS.w * 0.5;
+          {
+            const sm = [], df = [];
+            rows.forEach((r) => r.items.forEach((p, k) => { if (k) (p.name && baseName(p.name) === baseName(r.items[k - 1].name) ? sm : df).push(p.im.x - r.items[k - 1].im.x); }));
+            const m = med(sm, boxS.w + 40);
+            if (df.some((d) => d < m + STYLE_GAP * 0.8)) gappy = true;
+          }
           if (!stacked && !gappy && inOrder) continue; // 이미 라인시트 순서
           cats++;
           // 같은 제품(컬러만 다른 것)끼리는 붙이고, 다른 제품 사이는 띄워서 다시 놓아 봐요. 줄 수가 늘어나면 원래 자리만 서로 바꿔요.
           const same = [], diff = [];
           rows.forEach((r) => r.items.forEach((p, k) => { if (k) (baseName(p.name) === baseName(r.items[k - 1].name) && p.name ? same : diff).push(p.im.x - r.items[k - 1].im.x); }));
-          const s1 = med(same, boxS.w + 40), s2 = Math.max(med(diff, s1 + 200), s1);
-          const left = Math.min(...list.map((p) => p.im.x - p.im.width / 2)), right = Math.max(...list.map((p) => p.im.x + p.im.width / 2));
+          const s1 = med(same, boxS.w + 40), s2 = Math.max(med(diff, s1 + 200), s1 + STYLE_GAP);
+          const left = Math.min(...list.map((p) => p.im.x - p.im.width / 2));
+          let right = Math.max(...list.map((p) => p.im.x + p.im.width / 2));
+          { // 줄 오른쪽에 빈 자리가 있으면 거기까지 써요 (다른 카테고리 제품·제목 앞, 보드 끝 앞까지)
+            const inRow = (o) => rows.some((r) => Math.abs(o.y - r.y) < boxS.h * 0.6);
+            const others = prods.filter((p) => !listAll.includes(p)).map((p) => p.im).concat(heads).filter((o) => inRow(o) && o.x > right);
+            const lim = Math.min(frame.width - 150, ...others.map((o) => o.x - (o.width || 0) / 2 - 150));
+            if (lim > right) right = lim;
+          }
           // 제품 묶음 사이 간격을 원래대로 → 조금씩 좁혀 가며, 원래 줄 수 안에 들어가고 메모·스티커와 안 겹치는 배치를 찾아요.
           const fixedIms = listAll.filter((p) => !isFinite(p.key)).map((p) => p.im);
           const layout = (gap) => {
