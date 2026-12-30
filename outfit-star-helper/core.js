@@ -1053,12 +1053,16 @@
     // '사진크기 참고용' 칸(사진이 아직 없는 제품 자리): 아래 제품명으로 어떤 제품인지 읽어서, 제품명과 묶어 사진 있는 제품처럼 같이 옮겨요.
     // 사진이 그 위에 이미 놓여 있으면 그 제품 묶음에 넣어서 같이 따라가게 해요.
     const isPh = (k) => k.type === 'shape' && /사진\s*크기\s*참고/.test(strip(k.content));
+    // 참고용 칸 위에 얹어 둔, 아직 묶이지 않은 메모("BLACK (차콜아님)" 등)도 같이 묶어서 옮겨요.
+    const looseOn = (ph) => texts.filter((t) => !t.groupId && !claimed.has(t.id) && ((t.style && t.style.fontSize) || 0) <= 60 &&
+      Math.abs(t.x - ph.x) < ph.width / 2 && Math.abs(t.y - ph.y) < ph.height / 2 - 25);
+    const claim = (list) => { list.forEach((t) => claimed.add(t.id)); return list; };
     for (const ph of kids.filter(isPh)) {
       if (prods.some((p) => p.members.includes(ph))) continue;
       const overs = prods.filter((p) => !p.placeholder && !p.members.some(isPh) && Math.abs(p.im.x - ph.x) < ph.width * 0.3 && Math.abs(p.im.y - ph.y) < ph.height * 0.3);
       // 여러 제품이 겹쳐 있으면, 참고용 칸처럼 아직 묶이지 않은 사진 쪽을 먼저 골라요.
       const over = overs.find((p) => !ph.groupId && !p.im.groupId) || overs[0];
-      if (over) { over.members.push(ph); over.regroup = true; continue; }
+      if (over) { over.members.push(ph, ...claim(looseOn(ph))); over.regroup = true; continue; }
       const bottom = ph.y + ph.height / 2;
       let members = ph.groupId ? kids.filter((k) => k.groupId === ph.groupId) : [ph];
       const cap = (ph.groupId ? members.filter((t) => t.type === 'text') : texts.filter((t) => !t.groupId && !claimed.has(t.id) && Math.abs(t.x - ph.x) < ph.width * 0.6 && t.y < bottom + ph.height * 0.5))
@@ -1067,8 +1071,10 @@
       const name = strip(cap.content), n = normName(name), bn = baseName(name);
       const key = basePos.has(bn) ? basePos.get(bn) + (pos.has(n) ? pos.get(n) : 9e5) / 1e6 : Infinity;
       const regroup = !ph.groupId;
+      const notes = claim(looseOn(ph));
       if (regroup) { members = [ph, cap]; claimed.add(cap.id); }
-      prods.push({ im: ph, members, name, key, cur: ph.y * 1e6 + ph.x, regroup, placeholder: true });
+      members = members.concat(notes);
+      prods.push({ im: ph, members, name, key, cur: ph.y * 1e6 + ph.x, regroup: regroup || notes.length > 0, placeholder: true });
     }
     // 이 보드 제품의 절반도 라인시트에 없으면 다른 시즌 보드로 보고 건드리지 않아요. (배치가 통째로 바뀌는 사고 방지)
     const hit = prods.filter((p) => isFinite(p.key)).length;
