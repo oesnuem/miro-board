@@ -1154,7 +1154,15 @@
           const order = list.slice().sort((x, y) => (x.key - y.key) || (reading.get(x.im.id) - reading.get(y.im.id)));
           // 같은 자리에 겹쳐 놓인 제품(정렬이 중간에 멈췄던 흔적 등)이 있으면 순서가 맞아도 다시 펼쳐 놓아요.
           const stacked = rows.some((r) => r.items.some((p, k) => k && p.im.x - r.items[k - 1].im.x < Math.min(p.im.width, r.items[k - 1].im.width) * 0.5));
-          if (!stacked && order.every((p, k) => reading.get(p.im.id) === k)) continue; // 이미 라인시트 순서
+          const inOrder = order.every((p, k) => reading.get(p.im.id) === k);
+          let gappy = false; // 같은 제품의 컬러 사이가 비어 있으면(다른 컬러 간격의 1.5배 이상) 순서가 맞아도 다시 붙여 놓아요.
+          {
+            const sm = [];
+            rows.forEach((r) => r.items.forEach((p, k) => { if (k && p.name && baseName(p.name) === baseName(r.items[k - 1].name)) sm.push(p.im.x - r.items[k - 1].im.x); }));
+            const m = med(sm, 0);
+            gappy = m > 0 && sm.some((d) => d > m * 1.5);
+          }
+          if (!stacked && !gappy && inOrder) continue; // 이미 라인시트 순서
           cats++;
           // 같은 제품(컬러만 다른 것)끼리는 붙이고, 다른 제품 사이는 띄워서 다시 놓아 봐요. 줄 수가 늘어나면 원래 자리만 서로 바꿔요.
           const same = [], diff = [];
@@ -1162,6 +1170,7 @@
           const s1 = med(same, boxS.w + 40), s2 = Math.max(med(diff, s1 + 200), s1);
           const left = Math.min(...list.map((p) => p.im.x - p.im.width / 2)), right = Math.max(...list.map((p) => p.im.x + p.im.width / 2));
           // 제품 묶음 사이 간격을 원래대로 → 조금씩 좁혀 가며, 원래 줄 수 안에 들어가고 메모·스티커와 안 겹치는 배치를 찾아요.
+          const fixedIms = listAll.filter((p) => !isFinite(p.key)).map((p) => p.im);
           const layout = (gap) => {
             const target = [];
             let row = 0, x = null, prev = null;
@@ -1174,6 +1183,13 @@
                 if (nx + (n - 1) * s1 + w / 2 > right + 5 && left + w / 2 + (n - 1) * s1 + w / 2 <= right + 5) { row++; nx = left + w / 2; }
               }
               if (nx + w / 2 > right + 5) { row++; nx = left + w / 2; }
+              // 그대로 두는 제품(라인시트에 없는 제품) 자리는 건너뛰고 그 옆부터 놓아요.
+              for (let guard = 0; guard < 40 && row < rows.length; guard++) {
+                const b = fixedIms.find((o) => Math.abs(o.y - rows[row].y) < boxS.h * 0.5 && Math.abs(o.x - nx) < ((o.width || 0) + w) / 2 + 20);
+                if (!b) break;
+                nx = b.x + Math.max(gap, ((b.width || 0) + w) / 2 + 40);
+                if (nx + w / 2 > right + 5) { row++; nx = left + w / 2; }
+              }
               target.push({ x: nx, row });
               x = nx; prev = p;
             }
@@ -1183,7 +1199,7 @@
             return clash ? null : target;
           };
           let target = null;
-          if (!hasFixed) for (const gap of [s2, (s1 + s2) / 2, s1 + 150, s1 + 80, s1 + 30]) { if (gap >= s1 && gap <= s2 + 1) { target = layout(gap); if (target) break; } }
+          for (const gap of [s2, (s1 + s2) / 2, s1 + 150, s1 + 80, s1 + 30]) { if (gap >= s1 && gap <= s2 + 1) { target = layout(gap); if (target) break; } }
           if (!target && stacked) { // 겹친 자리는 오른쪽으로 밀어서 펼쳐요. 그대로 두는 제품·메모·이름 없는 참고용 칸은 건너뛰어요.
             const memberIds = new Set(list.flatMap((p) => p.members.map((m) => m.id)));
             const blocks = obstacles.filter((o) => !memberIds.has(o.id) && (o.type === 'shape' || o.type === 'image' || o.type === 'sticky_note'))
