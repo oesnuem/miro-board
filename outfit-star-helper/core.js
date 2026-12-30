@@ -233,11 +233,11 @@
 
   async function getItems(ids) {
     if (!ids || !ids.length) return [];
-    const out = [];
-    for (let k = 0; k < ids.length; k += 500) {
-      out.push(...(await api.get({ id: ids.slice(k, k + 500) })));
-    }
-    return out;
+    // 여러 묶음을 한꺼번에 요청해요. (하나씩 차례로 읽으면 큰 보드에서 오래 걸려요)
+    const chunks = [];
+    for (let k = 0; k < ids.length; k += 500) chunks.push(ids.slice(k, k + 500));
+    const parts = await Promise.all(chunks.map((ch) => api.get({ id: ch })));
+    return [].concat(...parts);
   }
 
   // ---------- 이미지 지문 ----------
@@ -384,19 +384,21 @@
     const copyJobs = [];
     // 착장안 시즌의 NEW 시즌 보드(의류·ACC)도, 착장에 쓴 제품을 그 자리에서 회색으로 덮어요.
     const curSeasons = new Set(outfitSeasons(cfg));
-    for (const [fid, fc] of Object.entries(cfg.frames)) {
-      if (fc.kind === 'outfit') continue;
+    // 시즌 보드들을 한꺼번에 읽어요. (보드를 하나씩 차례로 읽으면 준비에 1분 넘게 걸렸어요)
+    const wanted = Object.entries(cfg.frames).filter(([, fc]) => fc.kind !== 'outfit' && (fc.kind === 'copy' || !(KINDS[fc.kind].needsSeason && !fc.season)));
+    const loaded = await Promise.all(wanted.map(async ([fid, fc]) => {
+      const f = await api.getById(fid).catch(() => null);
+      if (!f || f.type !== 'frame') return null;
+      return { fc, f, kids: await getItems(f.childrenIds) };
+    }));
+    for (const L of loaded) {
+      if (!L) continue;
+      const { fc, f, kids } = L;
       if (fc.kind === 'copy') {
         // 실물 복제 탭: 출처로 쓰지 않고, 착장에 쓴 제품을 회색 처리할 때만 써요.
-        const f = await api.getById(fid).catch(() => null);
-        if (!f || f.type !== 'frame') continue;
-        (await getItems(f.childrenIds)).filter((k) => k.type === 'image').forEach((img) => copyJobs.push({ img, frame: f }));
+        kids.filter((k) => k.type === 'image').forEach((img) => copyJobs.push({ img, frame: f }));
         continue;
       }
-      if (KINDS[fc.kind].needsSeason && !fc.season) continue;
-      const f = await api.getById(fid).catch(() => null);
-      if (!f || f.type !== 'frame') continue;
-      const kids = await getItems(f.childrenIds);
       const order = fc.season ? seasonOrder(fc.season) : null;
       kids.filter((k) => k.type === 'image').forEach((img) => jobs.push({ img, kind: fc.kind, order }));
       if ((fc.kind === 'clothes' || fc.kind === 'acc') && curSeasons.has(fc.season)) kids.filter((k) => k.type === 'image').forEach((img) => copyJobs.push({ img, frame: f, source: true }));
