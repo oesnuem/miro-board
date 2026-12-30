@@ -208,8 +208,11 @@
   const dirty = () => { snap.at = 0; snap.gen++; };
   function snapshot() {
     if (snap.map && Date.now() - snap.at < 2500) return Promise.resolve(snap.map);
+    // 읽기 시작한 뒤에 뭔가 바뀌었으면, 그 읽기가 끝난 다음 새로 읽어요. (바뀌기 전 모습을 돌려주지 않게)
+    if (snap.p && snap.pGen !== snap.gen) return snap.p.then(() => snapshot(), () => snapshot());
     if (!snap.p) {
       const gen = snap.gen;
+      snap.pGen = gen;
       snap.p = call(50, () => miro.board.get()).then((all) => {
         snap.map = new Map(all.map((i) => [i.id, i]));
         snap.at = gen === snap.gen ? Date.now() : 0; // 읽는 사이에 뭔가 바뀌었으면 다음엔 다시 읽어요
@@ -1026,7 +1029,9 @@
     const kids = (await getItems(frame.childrenIds)).filter((k) => k.x != null);
     const texts = kids.filter((k) => k.type === 'text');
     const prods = [];
+    const taken = new Set(); // 한 묶음에 사진이 둘 이상이면 한 제품으로 봐요 (두 번 옮기지 않게)
     for (const im of kids.filter((k) => k.type === 'image')) {
+      if (taken.has(im.id)) continue;
       const bottom = im.y + im.height / 2;
       let members = [im];
       if (im.groupId) members = kids.filter((k) => k.groupId === im.groupId);
@@ -1040,6 +1045,7 @@
       if (!im.groupId && cap) members = [im, cap];
       // 사진을 덮은 회색 '착장 사용' 덮개는 묶여 있지 않아도 제품과 같이 옮겨요.
       for (const k of kids) if (isCopyMark(k) && !members.includes(k) && Math.abs(k.x - im.x) < im.width * 0.3 && Math.abs(k.y - im.y) < im.height * 0.3) members.push(k);
+      members.forEach((m) => { if (m.type === 'image') taken.add(m.id); });
       prods.push({ im, members, name, key, cur: im.y * 1e6 + im.x });
     }
     // 이 보드 제품의 절반도 라인시트에 없으면 다른 시즌 보드로 보고 건드리지 않아요. (배치가 통째로 바뀌는 사고 방지)
@@ -1049,11 +1055,22 @@
       const dx = tx - p.im.x, dy = ty - p.im.y;
       if (Math.abs(dx) < 3 && Math.abs(dy) < 3) return false;
       if (dry) return true;
-      if (p.im.groupId) { const g = await api.getById(p.im.groupId); await api.ungroup(g); }
-      for (const m0 of p.members) { const m = await api.getById(m0.id); m.x += dx; m.y += dy; await api.sync(m); }
-      if (p.members.length > 1) { try { await api.group(await getItems(p.members.map((m) => m.id))); } catch (e) { /* 묶지 못함 */ } }
-      return true;
+      try {
+        // 묶음은 지금 상태를 다시 읽어요. (그 사이 다른 사람이 풀었거나 다시 묶었을 수 있어요)
+        const cur = await api.getById(p.im.id);
+        if (cur.groupId) { try { await api.ungroup(await api.getById(cur.groupId)); } catch (e) { /* 이미 풀린 묶음 */ } }
+        const live = [];
+        for (const m0 of p.members) {
+          let m = null;
+          try { m = await api.getById(m0.id); } catch (e) { continue; } // 그 사이 지워진 요소는 건너뛰어요
+          m.x += dx; m.y += dy; await api.sync(m); live.push(m);
+        }
+        if (live.length > 1) { try { await api.group(await getItems(live.map((m) => m.id))); } catch (e) { /* 묶지 못함 */ } }
+        return true;
+      } catch (e) { failed.push(p.name || '(제품명 없음)'); return false; } // 한 제품이 안 옮겨져도 나머지는 계속해요
     };
+    const failed = [];
+    const unmatchedNames = prods.filter((p) => !isFinite(p.key)).map((p) => p.name || '(제품명 없음)');
     // 카테고리 제목(아우터 / 니트 / 팬츠…)으로 나눠 배치해 둔 보드는 배치를 그대로 두고, 카테고리 안에서만 라인시트 순서로 다시 놓아요.
     const prodIds = new Set(prods.flatMap((p) => p.members.map((m) => m.id)));
     const heads = kids.filter((k) => k.type === 'text' && !prodIds.has(k.id) && ((k.style && k.style.fontSize) || 0) > 60 &&
@@ -1075,7 +1092,11 @@
         const med = (arr, d) => { const s = arr.slice().sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : d; };
         let moved = 0, cats = 0, relaid = 0;
         const obstacles = kids.filter((k) => !prodIds.has(k.id) && k.type !== 'group' && k.type !== 'frame' && !heads.includes(k) && !/⭐|🟢|1f7e2/i.test(k.content || ''));
-        for (const list of used) {
+        for (const listAll of used) {
+          // 라인시트에 없는 제품은 건드리지 않고 그 자리에 둬요. 라인시트에 있는 제품끼리만, 그 제품들이 놓여 있던 자리 안에서 순서를 바꿔요.
+          const hasFixed = listAll.some((p) => !isFinite(p.key));
+          const list = listAll.filter((p) => isFinite(p.key));
+          if (list.length < 2) continue;
           // 지금 놓인 자리들(줄 단위, 왼쪽→오른쪽)
           const rows = [];
           for (const p of list.slice().sort((x, y) => x.im.y - y.im.y)) {
@@ -1115,20 +1136,37 @@
             return clash ? null : target;
           };
           let target = null;
-          for (const gap of [s2, (s1 + s2) / 2, s1 + 150, s1 + 80, s1 + 30]) { if (gap >= s1 && gap <= s2 + 1) { target = layout(gap); if (target) break; } }
+          if (!hasFixed) for (const gap of [s2, (s1 + s2) / 2, s1 + 150, s1 + 80, s1 + 30]) { if (gap >= s1 && gap <= s2 + 1) { target = layout(gap); if (target) break; } }
           const fits = !!target;
           if (fits) relaid++;
-          if (dry) plan.push({ head: strip((heads.find((h) => sections.get(h.id) === list) || {}).content), fits, before: rows.flatMap((r) => r.items).map((p) => p.name), after: order.map((p) => p.name) });
+          if (dry) plan.push({ head: strip((heads.find((h) => sections.get(h.id) === listAll) || {}).content), fits, before: rows.flatMap((r) => r.items).map((p) => p.name), after: order.map((p) => p.name) });
           for (let k = 0; k < order.length; k++) {
             const t = fits ? { x: target[k].x, y: rows[target[k].row].y } : slots[k];
             if (await moveTo(order[k], t.x, t.y)) moved++;
           }
         }
-        return { moved, matched: hit, unmatched: prods.length - hit, sections: used.length, sorted: cats, relaid, plan, unassigned: prods.length - used.reduce((n, l) => n + l.length, 0) };
+        return { moved, matched: hit, unmatched: prods.length - hit, unmatchedNames, failed, sections: used.length, sorted: cats, relaid, plan, unassigned: prods.length - used.reduce((n, l) => n + l.length, 0) };
       }
     }
-    prods.sort((a, b) => (a.key - b.key) || (a.cur - b.cur));
     const box = cfg.productBox || DEFAULTS.productBox;
+    if (unmatchedNames.length) {
+      // 라인시트에 없는 제품이 섞여 있으면: 그 제품들은 그대로 두고, 라인시트에 있는 제품끼리만 지금 자리 안에서 순서를 바꿔요.
+      const list = prods.filter((p) => isFinite(p.key));
+      const rows = [];
+      for (const p of list.slice().sort((x, y) => x.im.y - y.im.y)) {
+        const row = rows.find((r) => Math.abs(r.y - p.im.y) < box.h * 0.5);
+        if (row) row.items.push(p); else rows.push({ y: p.im.y, items: [p] });
+      }
+      rows.forEach((r) => r.items.sort((x, y) => x.im.x - y.im.x));
+      const inOrder = rows.flatMap((r) => r.items);
+      const slots = inOrder.map((p) => ({ x: p.im.x, y: p.im.y }));
+      const reading = new Map(inOrder.map((p, k) => [p.im.id, k]));
+      const order = list.slice().sort((x, y) => (x.key - y.key) || (reading.get(x.im.id) - reading.get(y.im.id)));
+      let moved = 0;
+      for (let k = 0; k < order.length; k++) if (await moveTo(order[k], slots[k].x, slots[k].y)) moved++;
+      return { moved, matched: list.length, unmatched: unmatchedNames.length, unmatchedNames, failed, kept: true };
+    }
+    prods.sort((a, b) => (a.key - b.key) || (a.cur - b.cur));
     const CW = box.w + 160, CH = box.h + 260, M = 250;
     // 보드 위쪽에 적어 둔 제목·메모(제품명보다 큰 글씨)가 있으면 그 아래부터 놓아서 겹치지 않게 해요.
     const memberIds = new Set(prods.flatMap((p) => p.members.map((m) => m.id)));
@@ -1150,7 +1188,7 @@
       if (!(await moveTo(p, tx, ty))) continue;
       moved++;
     }
-    return { moved, matched: prods.filter((p) => isFinite(p.key)).length, unmatched: prods.filter((p) => !isFinite(p.key)).length };
+    return { moved, matched: prods.filter((p) => isFinite(p.key)).length, unmatched: 0, unmatchedNames, failed };
   }
 
   // ---------- 표시 달기 ----------

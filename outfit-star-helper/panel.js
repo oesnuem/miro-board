@@ -400,9 +400,11 @@
         $('lsStatus').textContent = '라인시트 순서로 정렬 중…';
         const r = await C.sortByLineSheet(await C.api.getById(id), items, cfg);
         if (!(r.matched + r.unmatched)) continue;
-        if (r.sections) msg.push('카테고리 ' + r.sections + '개 안에서 라인시트 순서로 정렬 (자리를 옮긴 제품 ' + r.moved + '개' + (r.unmatched ? ', 라인시트에 없는 이름 ' + r.unmatched + '개' : '') + ')');
+        if (r.sections) msg.push('카테고리 ' + r.sections + '개 안에서 라인시트 순서로 정렬 (자리를 옮긴 제품 ' + r.moved + '개)');
         else if (r.skipped) msg.push('제품 ' + (r.matched + r.unmatched) + '개 중 라인시트에 있는 게 ' + r.matched + '개뿐이라 정렬하지 않았어요');
-        else msg.push('제품 ' + (r.matched + r.unmatched) + '개 중 ' + r.matched + '개 라인시트 순서' + (r.unmatched ? ', 라인시트에 없는 이름 ' + r.unmatched + '개는 뒤로' : ''));
+        else msg.push('제품 ' + r.matched + '개를 라인시트 순서로 정렬 (자리를 옮긴 제품 ' + r.moved + '개)');
+        if (!r.skipped && r.unmatchedNames && r.unmatchedNames.length) msg.push('라인시트에 없어서 그대로 둔 제품 ' + r.unmatchedNames.length + '개: ' + r.unmatchedNames.slice(0, 8).join(', ') + (r.unmatchedNames.length > 8 ? ' …' : ''));
+        if (r.failed && r.failed.length) msg.push('옮기지 못한 제품 ' + r.failed.length + '개: ' + r.failed.slice(0, 5).join(', ') + ' (다른 사람이 잡고 있거나 방금 지워졌을 수 있어요. 한 번 더 눌러 주세요)');
       }
       if (!ids.length) msg.push(season + ' NEW 시즌 보드가 없어 정렬은 하지 않았어요');
       $('lsStatus').textContent = msg.join(' / ');
@@ -451,7 +453,7 @@
       const r = await C.sortByLineSheet(await C.api.getById(id), items, cfg);
       if (r.sections) { msg.push('카테고리 ' + r.sections + '개 안에서 라인시트 순서로 정렬 (자리를 옮긴 제품 ' + r.moved + '개)'); continue; }
       if (r.skipped) { msg.push('제품 ' + (r.matched + r.unmatched) + '개 중 라인시트에 있는 게 ' + r.matched + '개뿐이라 정렬하지 않았어요 (다른 시즌 보드 같아요)'); continue; }
-      msg.push('제품 ' + (r.matched + r.unmatched) + '개 중 ' + r.matched + '개 라인시트 순서' + (r.unmatched ? ', 라인시트에 없는 ' + r.unmatched + '개는 뒤로' : ''));
+      msg.push('제품 ' + (r.matched + r.unmatched) + '개 중 ' + r.matched + '개 라인시트 순서' + (r.unmatched ? ', 라인시트에 없는 ' + r.unmatched + '개는 그대로 둠' : ''));
     }
     $('lsStatus').textContent = msg.join(' / ');
   }
@@ -583,7 +585,7 @@
           lines.push(sorted.skipped
             ? '제품 ' + (sorted.matched + sorted.unmatched) + '개 중 라인시트에 있는 게 ' + sorted.matched + '개뿐이라 정렬하지 않았어요.'
             : sorted.sections ? '카테고리 ' + sorted.sections + '개의 배치는 그대로 두고, 그 안에서 라인시트 순서로 정렬했어요 (자리를 옮긴 제품 ' + sorted.moved + '개)'
-            : '라인시트 순서로 정렬: ' + sorted.matched + '개' + (sorted.unmatched ? ', 라인시트에 없는 ' + sorted.unmatched + '개는 뒤로' : ''));
+            : '라인시트 순서로 정렬: ' + sorted.matched + '개' + (sorted.unmatched ? ', 라인시트에 없는 ' + sorted.unmatched + '개는 그대로 둠' : ''));
         }
         html += '<h3>' + esc(label) + '</h3><p class="muted">제품 ' + r.total + '개 · 크기·글씨·그룹을 맞춘 제품 ' + changed + '개 (사진 틀 ' + box.w + ' × ' + box.h + ')<br>' + lines.join('<br>') + '</p>';
         if (r.sizeSkipped.length) html += '<details><summary>옆 사진과 겹쳐서 크기를 그대로 둔 사진 <span class="count">' + r.sizeSkipped.length + '</span></summary><ul>' +

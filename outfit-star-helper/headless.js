@@ -305,7 +305,7 @@
         const sheet = await C.lineSheetFor(cfg, fc.season);
         if (!sheet) continue;
         const r = await C.sortByLineSheet(await C.api.getById(fid), sheet, cfg);
-        if (r.moved) notify(fc.season + ' 보드를 라인시트 순서로 정렬했어요. (' + r.matched + '개 일치' + (r.unmatched ? ', 라인시트에 없는 제품 ' + r.unmatched + '개는 뒤로' : '') + ')');
+        if (r.moved) notify(fc.season + ' 보드를 라인시트 순서로 정렬했어요. (' + r.matched + '개 일치' + (r.unmatched ? ', 라인시트에 없는 제품 ' + r.unmatched + '개는 그대로 둠' : '') + ')');
       }
     } catch (e) { console.error(e); dbg('sort 오류: ' + (e && e.message)); }
   }
