@@ -56,7 +56,7 @@
       bg.index = 'building'; beat('시즌 보드 제품 목록을 만드는 중 (이게 끝나야 사진·⭐·태그가 들어와요)');
       indexing = C.buildIndex(cfg).then((idx) => { index = idx; indexing = null; bg.index = 'ready';
         const s = idx.stats || {}; const sec = (ms) => Math.round((ms || 0) / 1000);
-        beat('준비 완료 · 보드를 열고 ' + sec(Date.now() - T0) + '초 (시작 대기 ' + sec(tPre - T0) + '초 · 설정 읽기 ' + sec(tCfg - tPre) + '초 · 보드 읽기 ' + sec(s.readMs) + '초 · 사진 ' + (s.images || 0) + '장 확인 ' + sec(s.ms - s.readMs) + '초, 새로 읽은 사진 ' + (s.miss || 0) + '장)'); return idx; })
+        beat('준비 완료 · 보드를 열고 ' + sec(Date.now() - T0) + '초 (시작 대기 ' + sec(tPre - T0) + '초 · 설정 읽기 ' + sec(tCfg - tPre) + '초 · 보드 읽기 ' + sec(s.readMs) + '초 · 사진 ' + (s.images || 0) + '장 확인 ' + sec(s.ms - s.readMs) + '초, 새로 읽은 사진 ' + (s.miss || 0) + '장' + (s.rl ? ' · 한도 대기 ' + sec(s.rl.waited) + '초, 한도 오류 ' + s.rl.hits + '번(' + sec(s.rl.hitMs) + '초) ' + (s.rl.err || '') : '') + ')'); return idx; })
         .catch((e) => { indexing = null; bg.index = 'error'; beat('제품 목록을 만들다 멈췄어요: ' + (e && e.message ? e.message : e)); throw e; });
     }
     return indexing;

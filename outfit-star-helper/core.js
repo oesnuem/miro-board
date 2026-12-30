@@ -170,7 +170,7 @@
   // 그래도 한도에 걸리면 20초 쉬었다가 다시 시도합니다.
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // 한도는 1분 100,000 · 1시간 1,000,000 크레딧이에요. 둘 다 여유를 두고 지킵니다.
-  const RL = { minute: 80000, hour: 900000, log: [] };
+  const RL = { minute: 80000, hour: 900000, log: [], waited: 0, hits: 0, hitMs: 0, lastErr: '' };
   async function spend(cost) {
     for (;;) {
       const now = Date.now();
@@ -181,7 +181,9 @@
       if (usedMin + cost <= RL.minute && usedHour + cost <= RL.hour) { RL.log.push({ t: now, c: cost }); return; }
       const waitMin = usedMin + cost > RL.minute && lastMin.length ? 60000 - (now - lastMin[0].t) + 50 : 0;
       const waitHour = usedHour + cost > RL.hour && RL.log.length ? 3600000 - (now - RL.log[0].t) + 50 : 0;
-      await sleep(Math.max(200, waitMin, Math.min(waitHour, 60000)));
+      const w = Math.max(200, waitMin, Math.min(waitHour, 60000));
+      RL.waited += w;
+      await sleep(w);
     }
   }
   async function call(cost, fn) {
@@ -190,7 +192,7 @@
       await spend(cost);
       try { return await fn(); } catch (e) {
         const msg = (e && e.message) || '';
-        if (/rate limit/i.test(msg)) { await sleep(/per hour/i.test(msg) ? 120000 : 20000); continue; }
+        if (/rate limit/i.test(msg)) { const w = /per hour/i.test(msg) ? 120000 : 20000; RL.hits++; RL.hitMs += w; RL.lastErr = msg.slice(0, 60); await sleep(w); continue; }
         if (attempt >= 6) throw e;
         // 방금 만든 요소가 아직 보드에 반영되기 전이면 프레임에 넣기가 잠깐 실패할 수 있어요.
         if (/isn't inside a parent frame/i.test(msg) && attempt < 3) { await sleep(1500); continue; }
@@ -422,7 +424,7 @@
       if (!index.copies.has(fp)) index.copies.set(fp, []);
       index.copies.get(fp).push(j);
     });
-    index.stats = { ms: Date.now() - t0, readMs: tRead - t0, images: jobs.length, miss: fpMiss - miss0 };
+    index.stats = { ms: Date.now() - t0, readMs: tRead - t0, images: jobs.length, miss: fpMiss - miss0, rl: { waited: RL.waited, hits: RL.hits, hitMs: RL.hitMs, err: RL.lastErr } };
     // 제품명으로 찾기: 정규화한 이름 -> 지문 (제품명만 쓰면 사진 끌어오기, 아더컬러 찾기에 써요)
     index.byName = new Map();
     for (const ie of index.values()) {
