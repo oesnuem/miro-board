@@ -170,7 +170,7 @@
     }
     html += '</ul>';
 
-    html += '<h2>이전시즌 태그 누락 <span class="count">' + res.missingTag.length + '</span></h2>';
+    html += '<h2>이전시즌·캐리재촬영 태그 누락 <span class="count">' + res.missingTag.length + '</span></h2>';
     if (res.missingTag.length) html += '<div class="row"><button id="fixTags">누락 태그 모두 달기</button></div>';
     html += '<ul>' + res.missingTag.map((o) => itemRow(nm(o.entry.sourceId), o.item.id)).join('') + '</ul>';
 
@@ -205,7 +205,7 @@
       status('시즌 보드·실물 복제 탭: 회색 처리 ' + r.added + '개 · 덮개 걷기 ' + r.removed + '개');
     };
     if ($('fixStars')) $('fixStars').onclick = () => fix('missingStar', C.addStar, '별표');
-    if ($('fixTags')) $('fixTags').onclick = () => fix('missingTag', C.addPrevTag, '이전시즌 태그');
+    if ($('fixTags')) $('fixTags').onclick = () => fix('missingTag', C.addPrevTag, '태그');
     if ($('fixCaps')) $('fixCaps').onclick = () => fix('missingCaption', C.addCaption, '제품명');
     status('검수 완료');
   }

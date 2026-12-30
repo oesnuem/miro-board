@@ -152,7 +152,7 @@
     if (snapped) parts.push('칸 맞춤 ' + snapped + '개');
     if (caps) parts.push('제품명 ' + caps + '개');
     if (stars) parts.push('별표 ' + stars + '개');
-    if (tags) parts.push('이전시즌 태그 ' + tags + '개');
+    if (tags) parts.push('이전시즌·캐리재촬영 태그 ' + tags + '개');
     imgs.forEach((i) => handledAt.set(i.id, Date.now()));
     if (parts.length) notify('[' + season + '] ' + parts.join(', ') + '를 처리했어요.');
 
@@ -249,11 +249,11 @@
       } catch (e) { console.error(e); }
       const parts = [];
       if (copyMsg) parts.push(copyMsg);
-      if (tags) parts.push('이전시즌 태그 ' + tags + '개');
+      if (tags) parts.push('이전시즌·캐리재촬영 태그 ' + tags + '개');
       if (stars) parts.push('별표 ' + stars + '개');
       if (caps) parts.push('제품명 ' + caps + '개');
       if (removed) parts.push('시즌이 지난 제품의 별표 ' + removed + '개 정리');
-      if (untag) parts.push('이번 시즌 제품의 이전시즌 태그 ' + untag + '개 떼기');
+      if (untag) parts.push('맞지 않는 태그 ' + untag + '개 떼기');
       if (parts.length) notify('보드 이름(' + seasons.join(', ') + ') 기준으로 맞췄어요: ' + parts.join(', '));
       else if (force && !quietApply) notify('보드 이름(' + seasons.join(', ') + ') 기준으로 확인했어요. 고칠 것이 없어요.');
       quietApply = false;
@@ -328,7 +328,7 @@
     try {
       me = me || (await whoAmI());
       const cfg = await C.getConfig();
-      const cand = (await C.api.get({ id: ids })).filter((t) => t.type === 'text' && isMine(t) && C.strip(t.content).length >= 3 && !/⭐|이전시즌/.test(t.content));
+      const cand = (await C.api.get({ id: ids })).filter((t) => t.type === 'text' && isMine(t) && C.strip(t.content).length >= 3 && !/⭐|이전시즌/.test(t.content) && !C.isTagText(C.strip(t.content)));
       // 흰 보드에 붙지 못하고 보드 위에 뜬 글씨(다른 사람이 흰 보드를 선택 중이라 못 붙인 경우)도, 착장안 흰 보드 위에 있으면 처리해요.
       const outfitFrames = [];
       if (cand.some((t) => !t.parentId)) {

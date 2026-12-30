@@ -19,7 +19,7 @@
     outfit:  { label: '착장안',        rule: '검수·자동 표시 대상',          needsSeason: true },
     clothes: { label: 'NEW 시즌 의류',     rule: '같은 시즌 ⭐ · 이후 시즌 이전시즌', needsSeason: true },
     acc:     { label: 'NEW 시즌 ACC',      rule: '같은 시즌 ⭐ · 이후 시즌 표시 없음', needsSeason: true },
-    carry:   { label: '캐리재촬영',    rule: '항상 ⭐',                       needsSeason: false },
+    carry:   { label: '캐리재촬영',    rule: '⭐ + 캐리재촬영 태그',                       needsSeason: false },
     prev:    { label: '이전시즌 의류', rule: '항상 이전시즌 태그',            needsSeason: false },
     exclude: { label: '기존 ACC',      rule: '표시 없음',                     needsSeason: false },
     copy:    { label: '실물 복제',     rule: '착장에 쓰면 회색 처리',          needsSeason: false },
@@ -40,6 +40,12 @@
   const PREV_TAG_PLAIN = '이전시즌';
   const PREV_TAG_HTML = '<p><strong style="background-color:rgb(255,220,74)">이전시즌</strong></p>';
   const PREV_TAG_COLOR = '#2dc75c';
+  // 캐리재촬영 보드의 제품을 착장안에 쓰면 이전시즌 태그와 같은 모양으로 '캐리재촬영' 태그를 달아요. (⭐도 그대로)
+  const CARRY_TAG_PLAIN = '캐리재촬영';
+  const tagHtml = (plain) => '<p><strong style="background-color:rgb(255,220,74)">' + plain + '</strong></p>';
+  const isTagText = (s) => s === PREV_TAG_PLAIN || s === CARRY_TAG_PLAIN;
+  const tagOfRole = (role) => (role === 'prev' ? PREV_TAG_PLAIN : role === 'carry' ? CARRY_TAG_PLAIN : null);
+  const tagWidth = (plain, fs) => fs * (String(plain).length + 0.2);
 
   const strip = (s) => (s || '').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
 
@@ -320,7 +326,7 @@
   // 사진과 캡션이 그룹이면 그룹에서, 아니면 같은 프레임에서 사진 바로 아래 텍스트를 찾습니다.
   const capCache = new Map();
   function isCaptionText(s) {
-    return s && s !== PREV_TAG_PLAIN && !s.startsWith('&#') && !s.includes(STAR_CHAR);
+    return s && !isTagText(s) && !s.startsWith('&#') && !s.includes(STAR_CHAR);
   }
   // 출처 보드를 읽을 때 한 번에 모든 사진의 제품명을 찾아 둡니다. (검수 목록에 이름을 붙일 때 다시 조회하지 않게)
   function capOf(img, t) {
@@ -528,7 +534,7 @@
         } else {
           const s = strip(k.content);
           if (s.includes(STAR_CHAR)) marks.push({ item: k, r });
-          else if (s === PREV_TAG_PLAIN) tags.push({ item: k, r });
+          else if (isTagText(s)) tags.push({ item: k, r, kind: s });
           else if (s) texts.push({ item: k, r });
         }
       }
@@ -536,13 +542,13 @@
     // 프레임에 못 붙고 보드 위에 떠 있는 ⭐·이전시즌 태그(프레임이 잠겨 있을 때 생겨요)도 세고, 프레임에 다시 붙여 봐요.
     try {
       const loose = (await api.get({ type: 'text' })).filter((t) => !t.parentId && t.x != null &&
-        (strip(t.content).includes(STAR_CHAR) || strip(t.content) === PREV_TAG_PLAIN));
+        (strip(t.content).includes(STAR_CHAR) || isTagText(strip(t.content))));
       for (const t of loose) {
         const f = frames.find((q) => Math.abs(t.x - q.x) <= q.width / 2 && Math.abs(t.y - q.y) <= q.height / 2);
         if (!f) continue;
         const w = t.width || 0, h = t.height || 0;
         const r = { x: t.x, y: t.y, w, h, l: t.x - w / 2, t: t.y - h / 2, r: t.x + w / 2, b: t.y + h / 2 };
-        if (strip(t.content).includes(STAR_CHAR)) marks.push({ item: t, r }); else tags.push({ item: t, r });
+        if (strip(t.content).includes(STAR_CHAR)) marks.push({ item: t, r }); else tags.push({ item: t, r, kind: strip(t.content) });
         api.frameAdd(f, t).catch(() => {});
       }
     } catch (e) { /* 못 읽으면 건너뜀 */ }
@@ -570,9 +576,9 @@
       m.r.y >= r.t - r.h * 0.35 && m.r.y <= r.t + r.h * 0.4);
   }
   // 이전시즌 태그: 사진 영역(조금 넓혀서) 안에 "이전시즌" 텍스트가 있으면 달린 것으로 봅니다.
-  function hasTag(o, scan) {
+  function hasTag(o, scan, plain) {
     const r = o.r;
-    return scan.tags.some((t) =>
+    return scan.tags.some((t) => (!plain || (t.kind || PREV_TAG_PLAIN) === plain) &&
       t.r.x >= r.l - 80 && t.r.x <= r.r + 80 && t.r.y >= r.t - 200 && t.r.y <= r.b + 80);
   }
   // 제품명: 사진 아래쪽(사진 아래 절반 ~ 사진 높이의 60% 아래)에 텍스트가 있으면 달린 것으로 봅니다.
@@ -594,11 +600,11 @@
       o.entry = e;
       if (!e) { unknown.push(o); continue; }
       if (!hasCaption(o, scan)) missingCaption.push(o);
+      const wantTag = tagOfRole(e.role); // 이전시즌 → '이전시즌', 캐리재촬영 → '캐리재촬영' (쓴 곳마다)
+      if (wantTag && !hasTag(o, scan, wantTag)) missingTag.push(o);
       if (ROLES[e.role].star) {
         if (!byFp.has(o.fp)) byFp.set(o.fp, []);
         byFp.get(o.fp).push(o);
-      } else if (e.role === 'prev') {
-        if (!hasTag(o, scan)) missingTag.push(o);
       } else if (e.role === 'future') {
         future.push(o);
       }
@@ -626,9 +632,10 @@
     // 시즌이 바뀌어 더는 이전시즌이 아닌 제품에 남아 있는 이전시즌 태그
     const wrongTags = [];
     for (const o of scan.images) {
-      if (!o.entry || o.entry.role === 'prev') continue;
+      if (!o.entry) continue;
+      const want = tagOfRole(o.entry.role);
       const r = o.r;
-      const ts = scan.tags.filter((t) => t.r.x >= r.l - 80 && t.r.x <= r.r + 80 && t.r.y >= r.t - 200 && t.r.y <= r.b + 80);
+      const ts = scan.tags.filter((t) => (t.kind || PREV_TAG_PLAIN) !== want && t.r.x >= r.l - 80 && t.r.x <= r.r + 80 && t.r.y >= r.t - 200 && t.r.y <= r.b + 80);
       if (ts.length) wrongTags.push({ o, tags: ts });
     }
     return { season, scan, missingStar, duplicateStars, missingTag, unknown, unused, missingCaption, future, wrongStars, wrongTags };
@@ -1350,11 +1357,12 @@
     const r = o.r;
     const fs = prevTagFs(r.w);
     const spot = prevTagSpot(r, fs);
+    const plain = tagOfRole(o.entry && o.entry.role) || PREV_TAG_PLAIN;
     const t = await api.createText({
-      content: PREV_TAG_HTML,
+      content: plain === PREV_TAG_PLAIN ? PREV_TAG_HTML : tagHtml(plain),
       x: spot.x,
       y: spot.y,
-      width: fs * 4.2,
+      width: tagWidth(plain, fs),
       style: { fontSize: fs, textAlign: 'center', color: PREV_TAG_COLOR, fontFamily: 'noto_sans' },
     });
     await attachToFrame(t, o.item);
@@ -1390,7 +1398,7 @@
     if (t.groupId) { g = await api.getById(t.groupId); members = await api.groupItems(g); await api.ungroup(g); }
     const t2 = await api.getById(tag.id);
     t2.style.fontSize = fs;
-    t2.width = fs * 4.2;
+    t2.width = tagWidth(strip(t2.content) || PREV_TAG_PLAIN, fs);
     t2.x = spot.x; t2.y = spot.y;
     await api.sync(t2);
     if (members && members.length > 1) await api.group(await getItems(members.map((m) => m.id)));
@@ -1544,7 +1552,7 @@
   }
 
   global.OutfitCore = {
-    KINDS, ROLES, DEFAULTS, STAR_CHAR, PREV_TAG_PLAIN, SEASONS,
+    KINDS, ROLES, DEFAULTS, STAR_CHAR, PREV_TAG_PLAIN, CARRY_TAG_PLAIN, isTagText, SEASONS,
     strip, api, sleep, parseSeason, seasonOrder, getConfig, saveConfig, outfitSeasons, detectSeason,
     fingerprint, buildIndex, pmap, classify, scanOutfits, audit, nameOf,
     hasStar, hasTag, hasCaption, addStar, addPrevTag, joinGroup, movePrevTagAbove,

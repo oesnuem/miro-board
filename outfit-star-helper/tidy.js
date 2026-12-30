@@ -145,7 +145,7 @@
   }
 
   // 사진 안 특이사항 표시 중 글씨 크기가 51이 아닌 것 (⭐·이전시즌 표시는 제외)
-  const isMarkText = (t) => { const s = strip(t.content); return !s || s.includes('⭐') || s === '이전시즌'; };
+  const isMarkText = (t) => { const s = strip(t.content); return !s || s.includes('⭐') || s === '이전시즌' || s === '캐리재촬영'; };
   const tagsToFix = (p) => (p.inside || []).filter((t) => t.type === 'text' && !isMarkText(t) && Math.round((t.style && t.style.fontSize) || 0) !== TAG_SIZE);
 
   // 글씨 크기를 51로 바꾸고, 줄바꿈이 그대로 유지되도록 너비도 같은 비율로 바꿔요. (가운데 위치는 그대로)
