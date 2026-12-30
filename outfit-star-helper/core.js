@@ -242,12 +242,14 @@
 
   // ---------- 이미지 지문 ----------
   const memFp = new Map();
+  let fpMiss = 0; // 이 브라우저에 지문이 없어 새로 읽은 사진 수 (준비 시간 진단용)
   async function fingerprint(img) {
     const key = 'osh-fp:' + img.id;
     if (memFp.has(key)) return memFp.get(key);
     let v = null;
     try { v = localStorage.getItem(key); } catch (e) { /* 저장소 사용 불가 */ }
     if (!v) {
+      fpMiss++;
       const d = await api.dataUrl(img);
       const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(d));
       v = Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -377,6 +379,7 @@
   // 지문 -> { fp, sources: [{ kind, order, sourceId }] }
   // 같은 사진이 여러 보드에 있을 수 있어서 출처를 모두 기억하고, 판단은 착장안 시즌에 맞춰 합니다.
   async function buildIndex(cfg, onProgress) {
+    const t0 = Date.now(), miss0 = fpMiss;
     const jobs = [];
     const copyJobs = [];
     // 착장안 시즌의 NEW 시즌 보드(의류·ACC)도, 착장에 쓴 제품을 그 자리에서 회색으로 덮어요.
@@ -399,6 +402,7 @@
       if ((fc.kind === 'clothes' || fc.kind === 'acc') && curSeasons.has(fc.season)) kids.filter((k) => k.type === 'image').forEach((img) => copyJobs.push({ img, frame: f, source: true }));
       prefetchCaptions(kids);
     }
+    const tRead = Date.now();
     const fps = await pmap(jobs, 8, (j) => fingerprint(j.img), onProgress && ((d, t) => onProgress('출처 사진 읽는 중', d, t)));
     const index = new Map();
     jobs.forEach((j, k) => {
@@ -416,6 +420,7 @@
       if (!index.copies.has(fp)) index.copies.set(fp, []);
       index.copies.get(fp).push(j);
     });
+    index.stats = { ms: Date.now() - t0, readMs: tRead - t0, images: jobs.length, miss: fpMiss - miss0 };
     // 제품명으로 찾기: 정규화한 이름 -> 지문 (제품명만 쓰면 사진 끌어오기, 아더컬러 찾기에 써요)
     index.byName = new Map();
     for (const ie of index.values()) {

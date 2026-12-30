@@ -54,7 +54,9 @@
     if (index) return index;
     if (!indexing) {
       bg.index = 'building'; beat('시즌 보드 제품 목록을 만드는 중 (이게 끝나야 사진·⭐·태그가 들어와요)');
-      indexing = C.buildIndex(cfg).then((idx) => { index = idx; indexing = null; bg.index = 'ready'; beat('준비 완료'); return idx; })
+      indexing = C.buildIndex(cfg).then((idx) => { index = idx; indexing = null; bg.index = 'ready';
+        const s = idx.stats || {}; const sec = (ms) => Math.round((ms || 0) / 1000);
+        beat('준비 완료 · 보드를 열고 ' + sec(Date.now() - T0) + '초 (시작 대기 ' + sec(tPre - T0) + '초 · 설정 읽기 ' + sec(tCfg - tPre) + '초 · 보드 읽기 ' + sec(s.readMs) + '초 · 사진 ' + (s.images || 0) + '장 확인 ' + sec(s.ms - s.readMs) + '초, 새로 읽은 사진 ' + (s.miss || 0) + '장)'); return idx; })
         .catch((e) => { indexing = null; bg.index = 'error'; beat('제품 목록을 만들다 멈췄어요: ' + (e && e.message ? e.message : e)); throw e; });
     }
     return indexing;
@@ -63,11 +65,14 @@
   // 보드를 열자마자(또는 시즌 보드가 바뀐 뒤) 제품 목록을 미리 만들어 둬요.
   // 그래야 착장안에 처음 넣은 제품에도 ⭐·이전시즌 태그가 바로 달려요.
   let prebuildTimer = null;
+  const T0 = Date.now(); let tPre = T0, tCfg = T0; // 준비 시간 진단용
   function prebuildSoon(delay) {
     clearTimeout(prebuildTimer);
     prebuildTimer = setTimeout(async () => {
       try {
+        tPre = Date.now();
         const cfg = await C.getConfig();
+        tCfg = Date.now();
         if (Object.values(cfg.frames).some((f) => f.kind === 'outfit')) await ensureIndex(cfg);
       } catch (e) { console.error(e); }
     }, delay);
@@ -800,7 +805,7 @@
   }
 
   init();
-  prebuildSoon(8000);
+  prebuildSoon(300); // 제품 목록부터 바로 만들어요
   autoApplySoon(15000, false);
-  snapGridSoon(1500); // 격자부터 확인해요 (금방 끝나요)
+  snapGridSoon(4000);
 })();

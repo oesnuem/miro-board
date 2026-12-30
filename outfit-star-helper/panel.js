@@ -42,7 +42,7 @@
     try { s = JSON.parse(localStorage.getItem('osh-status') || 'null'); } catch (e) { /* 무시 */ }
     const age = s ? Math.round((Date.now() - s.at) / 1000) : null;
     if (!s || age > 45) el.innerHTML = '· <span class="warn">자동 처리가 꺼져 있어요.</span> 이 패널을 닫았다 다시 열거나 보드를 새로고침해 주세요.';
-    else if (s.index === 'ready' && s.grid === 'ready') el.innerHTML = '· <b>자동 처리 준비 완료</b> (칸에 제품명을 쓰면 사진이 들어와요)';
+    else if (s.index === 'ready' && s.grid === 'ready') el.innerHTML = '· <b>자동 처리 준비 완료</b> (칸에 제품명을 쓰면 사진이 들어와요)' + (/초/.test(s.text || '') ? '<br><span style="font-size:11px;opacity:.7">' + esc(String(s.text).replace('준비 완료 · ', '')) + '</span>' : '');
     else el.innerHTML = '· <span class="warn">자동 처리 준비 중…</span> ' + esc(s.text || '') + (s.grid === 'ready' ? '' : ' · 격자 확인 중');
   }
   setInterval(renderBg, 3000);
