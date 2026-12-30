@@ -538,14 +538,22 @@
         const fc = cfg.frames[f0.id];
         if (fc && fc.kind === 'outfit') {
           // 착장안: 사진 크기·제품명 글씨를 맞추고, 제품을 칸 가운데로 옮긴 뒤, ⭐·이전시즌 태그·제품명·회색 표시를 다시 맞춰요.
-          const r = await T.tidy(f0, { box, outfit: true, maxCaptionW: Math.round((cfg.colWidth || 635) * 0.96) }, (d, t) => st(label + ' · 크기·글씨 맞추는 중 ' + d + ' / ' + t));
+          // 미로 요청 한도(1분 10만)에 걸리면 잠깐 기다렸다가 이어서 해요. (이미 맞춘 제품은 다시 해도 그대로예요)
+          const patient = async (fn) => {
+            for (let n = 0; ; n++) {
+              try { return await fn(); } catch (e) {
+                if (n >= 5 || !/rate limit/i.test(String(e && e.message))) throw e;
+                for (let s = 30; s > 0; s -= 5) { st(label + ' · 미로 요청 한도 때문에 잠깐 기다리는 중… ' + s + '초'); await new Promise((r2) => setTimeout(r2, 5000)); }
+              }
+            }
+          };
+          const r = await patient(() => T.tidy(f0, { box, outfit: true, maxCaptionW: Math.round((cfg.colWidth || 635) * 0.96) }, (d, t) => st(label + ' · 크기·글씨 맞추는 중 ' + d + ' / ' + t)));
           C.resetGrid(f0.id);
-          const fresh = await C.api.getById(f0.id);
-          const imgs = (await C.api.get({ id: fresh.childrenIds })).filter((k) => k.type === 'image' && k.x != null);
+          const imgs = await patient(async () => (await C.api.get({ id: (await C.api.getById(f0.id)).childrenIds })).filter((k) => k.type === 'image' && k.x != null));
           let snapped = 0, k = 0;
           for (const im of imgs) {
             st(label + ' · 칸 가운데로 맞추는 중 ' + (++k) + ' / ' + imgs.length);
-            try { if (await C.snapToCell(await C.api.getById(im.id), cfg)) snapped++; } catch (e) { /* 다른 사람이 잡고 있는 제품은 건너뛰어요 */ }
+            try { if (await patient(async () => C.snapToCell(await C.api.getById(im.id), cfg))) snapped++; } catch (e) { /* 다른 사람이 잡고 있는 제품은 건너뛰어요 */ }
           }
           anyOutfit = true;
           html += '<h3>' + esc(label) + '</h3><p class="muted">제품 ' + imgs.length + '개 · 크기·글씨를 맞춘 제품 ' + r.changed + '개 · 칸 가운데로 옮긴 제품 ' + snapped + '개<br>⭐ · 이전시즌 태그 · 제품명 · 회색 표시는 이어서 맞추는 중이에요. 끝나면 알림이 떠요. (1~3분)</p>';
