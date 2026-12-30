@@ -1029,20 +1029,22 @@
     const kids = (await getItems(frame.childrenIds)).filter((k) => k.x != null);
     const texts = kids.filter((k) => k.type === 'text');
     const prods = [];
+    const claimed = new Set(); // 묶이지 않은 제품명은 한 제품만 가져가요
     const taken = new Set(); // 한 묶음에 사진이 둘 이상이면 한 제품으로 봐요 (두 번 옮기지 않게)
     for (const im of kids.filter((k) => k.type === 'image')) {
       if (taken.has(im.id)) continue;
       const bottom = im.y + im.height / 2;
       let members = [im];
       if (im.groupId) members = kids.filter((k) => k.groupId === im.groupId);
-      const cap = (im.groupId ? members.filter((t) => t.type === 'text') : texts.filter((t) => Math.abs(t.x - im.x) < im.width * 0.6 && t.y > bottom - 20 && t.y < bottom + im.height * 0.5))
+      // 묶이지 않은 사진은 묶이지 않은 제품명만 자기 것으로 봐요. (겹쳐 놓인 옆 제품의 제품명을 가져가지 않게)
+      const cap = (im.groupId ? members.filter((t) => t.type === 'text') : texts.filter((t) => !t.groupId && !claimed.has(t.id) && Math.abs(t.x - im.x) < im.width * 0.6 && t.y > bottom - 20 && t.y < bottom + im.height * 0.5))
         .filter((t) => t.y > bottom - 20 && isCaptionText(strip(t.content))).sort((a, b) => a.y - b.y)[0];
       const name = cap ? strip(cap.content) : '';
       const n = normName(name);
       // 제품은 라인시트에 처음 나오는 순서대로, 같은 제품의 컬러는 흩어지지 않게 한데 모아서(컬러끼리는 라인시트 순서) 놓아요.
       const bn = baseName(name);
       let key = basePos.has(bn) ? basePos.get(bn) + (pos.has(n) ? pos.get(n) : 9e5) / 1e6 : Infinity;
-      if (!im.groupId && cap) members = [im, cap];
+      if (!im.groupId && cap) { members = [im, cap]; claimed.add(cap.id); }
       // 사진을 덮은 회색 '착장 사용' 덮개는 묶여 있지 않아도 제품과 같이 옮겨요.
       for (const k of kids) if (isCopyMark(k) && !members.includes(k) && Math.abs(k.x - im.x) < im.width * 0.3 && Math.abs(k.y - im.y) < im.height * 0.3) members.push(k);
       members.forEach((m) => { if (m.type === 'image') taken.add(m.id); });
@@ -1053,17 +1055,19 @@
     const isPh = (k) => k.type === 'shape' && /사진\s*크기\s*참고/.test(strip(k.content));
     for (const ph of kids.filter(isPh)) {
       if (prods.some((p) => p.members.includes(ph))) continue;
-      const over = prods.find((p) => Math.abs(p.im.x - ph.x) < ph.width * 0.3 && Math.abs(p.im.y - ph.y) < ph.height * 0.3);
+      const overs = prods.filter((p) => !p.placeholder && !p.members.some(isPh) && Math.abs(p.im.x - ph.x) < ph.width * 0.3 && Math.abs(p.im.y - ph.y) < ph.height * 0.3);
+      // 여러 제품이 겹쳐 있으면, 참고용 칸처럼 아직 묶이지 않은 사진 쪽을 먼저 골라요.
+      const over = overs.find((p) => !ph.groupId && !p.im.groupId) || overs[0];
       if (over) { over.members.push(ph); over.regroup = true; continue; }
       const bottom = ph.y + ph.height / 2;
       let members = ph.groupId ? kids.filter((k) => k.groupId === ph.groupId) : [ph];
-      const cap = (ph.groupId ? members.filter((t) => t.type === 'text') : texts.filter((t) => !t.groupId && Math.abs(t.x - ph.x) < ph.width * 0.6 && t.y < bottom + ph.height * 0.5))
+      const cap = (ph.groupId ? members.filter((t) => t.type === 'text') : texts.filter((t) => !t.groupId && !claimed.has(t.id) && Math.abs(t.x - ph.x) < ph.width * 0.6 && t.y < bottom + ph.height * 0.5))
         .filter((t) => t.y > bottom - 20 && isCaptionText(strip(t.content))).sort((a, b) => a.y - b.y)[0];
       if (!cap) continue; // 제품명이 없는 참고용 칸은 그대로 둬요
       const name = strip(cap.content), n = normName(name), bn = baseName(name);
       const key = basePos.has(bn) ? basePos.get(bn) + (pos.has(n) ? pos.get(n) : 9e5) / 1e6 : Infinity;
       const regroup = !ph.groupId;
-      if (regroup) members = [ph, cap];
+      if (regroup) { members = [ph, cap]; claimed.add(cap.id); }
       prods.push({ im: ph, members, name, key, cur: ph.y * 1e6 + ph.x, regroup, placeholder: true });
     }
     // 이 보드 제품의 절반도 라인시트에 없으면 다른 시즌 보드로 보고 건드리지 않아요. (배치가 통째로 바뀌는 사고 방지)
@@ -1174,10 +1178,23 @@
           };
           let target = null;
           if (!hasFixed) for (const gap of [s2, (s1 + s2) / 2, s1 + 150, s1 + 80, s1 + 30]) { if (gap >= s1 && gap <= s2 + 1) { target = layout(gap); if (target) break; } }
-          if (!target && stacked) { // 겹친 자리는 오른쪽으로 한 칸씩 밀어서 펼쳐요
+          if (!target && stacked) { // 겹친 자리는 오른쪽으로 밀어서 펼쳐요. 그대로 두는 제품·메모·이름 없는 참고용 칸은 건너뛰어요.
+            const memberIds = new Set(list.flatMap((p) => p.members.map((m) => m.id)));
+            const blocks = obstacles.filter((o) => !memberIds.has(o.id) && (o.type === 'shape' || o.type === 'image' || o.type === 'sticky_note'))
+              .concat(listAll.filter((p) => !isFinite(p.key)).map((p) => p.im));
             let k0 = 0;
             for (const r of rows) {
-              for (let k = 1; k < r.items.length; k++) if (slots[k0 + k].x - slots[k0 + k - 1].x < s1 * 0.6) slots[k0 + k].x = slots[k0 + k - 1].x + s1;
+              for (let k = 1; k < r.items.length; k++) {
+                const sl = slots[k0 + k], pv = slots[k0 + k - 1], w = r.items[k].im.width;
+                if (sl.x - pv.x >= s1 * 0.6) continue;
+                let nx = pv.x + s1;
+                for (let guard = 0; guard < 40; guard++) {
+                  const b = blocks.find((o) => Math.abs(o.y - r.y) < boxS.h * 0.5 && Math.abs(o.x - nx) < ((o.width || 0) + w) / 2);
+                  if (!b) break;
+                  nx = b.x + ((b.width || 0) + w) / 2 + 60;
+                }
+                sl.x = nx;
+              }
               k0 += r.items.length;
             }
           }
